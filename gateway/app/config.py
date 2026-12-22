@@ -1,0 +1,53 @@
+"""Settings from the environment, and the model catalogue from config/models.json."""
+
+import json
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class ProviderConfig:
+    name: str
+    base_url: str
+    api_key: str
+    max_tokens_field: str
+
+
+@dataclass(frozen=True)
+class Model:
+    name: str
+    provider: str
+    input_usd_per_million: float
+    output_usd_per_million: float
+    speed_rank: int
+    quality_rank: int
+
+
+@dataclass(frozen=True)
+class Settings:
+    database_url: str
+    eval_hooks_enabled: bool
+    providers: dict[str, ProviderConfig]
+    models: list[Model]
+
+
+def load_settings() -> Settings:
+    catalogue = json.loads(Path(os.environ["MODELS_CONFIG"]).read_text())
+
+    providers = {}
+    for name, item in catalogue["providers"].items():
+        api_key = os.environ.get(item["api_key_env"], "").strip()
+        if not api_key:
+            continue  # no key means the provider is switched off
+        # <NAME>_BASE_URL lets tests point a provider at a local fake.
+        base_url = os.environ.get(f"{name.upper()}_BASE_URL", item["base_url"])
+        providers[name] = ProviderConfig(name, base_url, api_key, item["max_tokens_field"])
+
+    models = [Model(**item) for item in catalogue["models"] if item["provider"] in providers]
+    return Settings(
+        database_url=os.environ["DATABASE_URL"],
+        eval_hooks_enabled=os.environ.get("EVAL_HOOKS_ENABLED", "false").lower() == "true",
+        providers=providers,
+        models=models,
+    )

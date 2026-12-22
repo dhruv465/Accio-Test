@@ -1,0 +1,5 @@
+{$SITE_DOMAIN} {
+	reverse_proxy gateway:8000 {
+		flush_interval -1
+	}
+}

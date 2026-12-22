@@ -1,0 +1,57 @@
+# Tomato AI Platform
+
+An OpenAI-compatible LLM gateway for Tomato's product teams. Built for India AI Open, Round 2 (AI Engineer, Scale).
+
+## Feature status
+
+| Item | Status |
+| --- | --- |
+| M1 Gateway: streaming, tool calls, several providers, per-team keys | Built, tested against fake providers |
+| M2 Routing and resilience | Partly built: three policies, fallback and the chaos header. No retries, backoff or circuit breaker yet |
+| M3 Budgets and rate limits | Not enforced yet. Limits are stored per team |
+| M4 Semantic cache | Not started |
+| M5 Guardrails | Not started. Blocked topics are stored per team |
+| M6 Prompt registry and evals | Not started |
+| M7 Observability | Not started |
+| M8 Refund agent | Not started |
+
+## Run it
+
+You need Docker and keys for at least two of Gemini, OpenAI and Groq.
+
+```sh
+cp .env.example .env   # then fill it in
+docker compose up -d --build
+```
+
+The gateway listens on `http://localhost:8000`. On a server with a domain pointing at it, set `SITE_DOMAIN` in `.env` and add HTTPS:
+
+```sh
+docker compose --profile live up -d --build
+```
+
+## Try it
+
+```sh
+curl -X POST localhost:8000/api/eval/team -d '{"rpm": 60, "budget_inr": 10}'   # returns {"api_key": "tmt_..."}
+
+curl -N localhost:8000/v1/chat/completions \
+  -H "Authorization: Bearer tmt_..." \
+  -d '{"model": "auto", "stream": true, "messages": [{"role": "user", "content": "Hello"}]}'
+```
+
+Add `-H "X-Tomato-Chaos: fail-provider=gemini"` to see fallback. The `X-Tomato-Provider` and `X-Tomato-Attempts` response headers show who answered.
+
+## Run the tests
+
+The tests need a Postgres where `postgres` can create databases. Set `TEST_ADMIN_DATABASE_URL` if yours is not at `127.0.0.1:5432`.
+
+```sh
+cd gateway && uv sync && uv run pytest
+```
+
+## AI usage log
+
+| Date | Where AI was used | How it was checked |
+| --- | --- | --- |
+| 22 Dec 2026 | Claude Code wrote the build plan and the first version of the gateway, schema, Docker setup, tests and docs | Automated tests with the official OpenAI SDK, and a run of the full Docker stack with fake providers |

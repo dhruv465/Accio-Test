@@ -1,0 +1,39 @@
+x-gateway: &gateway
+  build: {context: ., dockerfile: gateway/Dockerfile}
+  environment: &gateway-env
+    DATABASE_URL: postgresql://tomato:${POSTGRES_PASSWORD:?set it in .env}@postgres:5432/tomato
+    GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    GROQ_API_KEY: ${GROQ_API_KEY:-}
+    EVAL_HOOKS_ENABLED: ${EVAL_HOOKS_ENABLED:-false}
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment: {POSTGRES_USER: tomato, POSTGRES_DB: tomato, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}"}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: {test: ["CMD-SHELL", "pg_isready -U tomato"], interval: 3s, retries: 20}
+    restart: unless-stopped
+
+  migrate:
+    <<: *gateway
+    command: python -m app.migrate
+    depends_on: {postgres: {condition: service_healthy}}
+
+  gateway:
+    <<: *gateway
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on: {migrate: {condition: service_completed_successfully}}
+    restart: unless-stopped
+
+  # HTTPS for the live link. Start with: docker compose --profile live up -d
+  caddy:
+    image: caddy:2
+    profiles: [live]
+    environment: {SITE_DOMAIN: "${SITE_DOMAIN:-localhost}"}
+    ports: ["80:80", "443:443"]
+    volumes: ["./deploy/Caddyfile:/etc/caddy/Caddyfile:ro", "caddy:/data"]
+    depends_on: [gateway]
+    restart: unless-stopped
+
+volumes: {pgdata: {}, caddy: {}}

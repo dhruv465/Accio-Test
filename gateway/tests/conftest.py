@@ -1,0 +1,78 @@
+"""Runs the real gateway on a real port, against a real Postgres and fake providers."""
+
+import asyncio
+import os
+import socket
+from pathlib import Path
+
+import asyncpg
+import httpx
+import pytest
+import uvicorn
+
+from app.migrate import migrate
+
+from . import fake_provider
+
+ROOT = Path(__file__).resolve().parents[2]
+ADMIN_URL = os.environ.get(
+    "TEST_ADMIN_DATABASE_URL", "postgresql://postgres@127.0.0.1:5432/postgres"
+)
+TEST_DB = "tomato_test"
+
+
+async def serve(app) -> tuple[uvicorn.Server, asyncio.Task, str]:
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+    task = asyncio.create_task(server.serve(sockets=[sock]))
+    while not server.started:
+        if task.done():
+            await task
+            raise RuntimeError("server did not start")
+        await asyncio.sleep(0.01)
+    return server, task, f"http://127.0.0.1:{sock.getsockname()[1]}"
+
+
+@pytest.fixture(scope="session")
+async def gateway_url():
+    admin = await asyncpg.connect(ADMIN_URL)
+    await admin.execute(f"DROP DATABASE IF EXISTS {TEST_DB} WITH (FORCE)")
+    await admin.execute(f"CREATE DATABASE {TEST_DB}")
+    await admin.close()
+    database_url = ADMIN_URL.rsplit("/", 1)[0] + f"/{TEST_DB}"
+    await migrate(database_url, ROOT / "db/migrations")
+
+    fake, fake_task, fake_url = await serve(fake_provider.app)
+    os.environ.update(
+        DATABASE_URL=database_url,
+        MODELS_CONFIG=str(ROOT / "config/models.json"),
+        EVAL_HOOKS_ENABLED="true",
+    )
+    for name in ("gemini", "openai", "groq"):
+        os.environ[f"{name.upper()}_API_KEY"] = "fake"
+        os.environ[f"{name.upper()}_BASE_URL"] = f"{fake_url}/{name}"
+
+    from app.main import app
+
+    server, task, url = await serve(app)
+    yield url
+    server.should_exit = fake.should_exit = True
+    await asyncio.gather(task, fake_task)
+
+
+@pytest.fixture(autouse=True)
+def reset_fake():
+    fake_provider.seen.clear()
+    fake_provider.modes.clear()
+
+
+@pytest.fixture
+async def http(gateway_url):
+    async with httpx.AsyncClient(base_url=gateway_url) as client:
+        yield client
+
+
+@pytest.fixture
+async def api_key(http):
+    return (await http.post("/api/eval/team")).json()["api_key"]

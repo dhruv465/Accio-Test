@@ -62,9 +62,15 @@ async def gateway_url():
 
 
 @pytest.fixture(autouse=True)
-def reset_fake():
+def reset(monkeypatch):
+    monkeypatch.setattr("app.routing.BACKOFF_SECONDS", 0.001)
     fake_provider.seen.clear()
     fake_provider.modes.clear()
+    fake_provider.fail_once.clear()
+    from app.main import app
+
+    if hasattr(app.state, "router"):
+        app.state.router.breakers.clear()
 
 
 @pytest.fixture

@@ -16,7 +16,7 @@ flowchart LR
 1. `teams.py` hashes the bearer key and finds the team. The result is cached for 30 seconds.
 2. `main.py` checks the few fields the gateway relies on. Other fields pass through unchanged.
 3. `routing.py` orders the models. A known model name goes first; otherwise the team's policy decides.
-4. `providers.py` calls the provider. On failure, the router tries the next model.
+4. `providers.py` calls the provider. On failure, the router retries once or tries the next model.
 5. The reply goes back in OpenAI format, as JSON or as a stream.
 
 ## Data model
@@ -32,6 +32,22 @@ flowchart LR
 - **Usage is always requested from the provider.** Budgets will need its token counts. Clients that did not ask for usage do not see it.
 - **Keys use a fast hash.** They are 256-bit random values, so guessing is not practical and a slow password hash would only add latency.
 - **Key lookups are cached for 30 seconds.** This saves a database trip per request. A revoked key can work for up to 30 seconds more.
+
+## When a provider fails
+
+| Failure | Retry the same provider? | Counts towards the breaker? |
+| --- | --- | --- |
+| 429, 500, 502, 503, 504 or a dropped connection | Once, after about 0.2 seconds | Yes |
+| Any of those with `Retry-After` over 1 second | No, go to the next provider | Yes |
+| Timeout | No, the caller has already waited | Yes |
+| 401, 403, 404 | No, a retry cannot fix it | Yes |
+| 400, 413, 422 | No, return the error to the caller | No |
+| Stream breaks after it started | No, the caller gets an error event | Yes |
+
+**Circuit breaker.** Five failures in a row open it, and the provider is skipped for 30 seconds. Then one trial call goes through. If it works, the breaker closes; if not, the 30 seconds start again.
+
+- Breaker state lives in the gateway's memory. That avoids a network call per request, but several gateway processes would each learn about an outage separately.
+- Chaos failures use their own breaker, so one team's test cannot cut other teams off from a healthy provider.
 
 ## Known limits
 

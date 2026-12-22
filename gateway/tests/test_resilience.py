@@ -1,0 +1,126 @@
+import asyncio
+
+import httpx
+import pytest
+
+from app.breaker import COOLDOWN_SECONDS, FAILURE_LIMIT, CircuitBreaker
+from app.main import app
+
+from . import fake_provider
+
+BODY = {"model": "auto", "messages": [{"role": "user", "content": "hello"}]}
+
+
+@pytest.fixture
+def ask(http, api_key):
+    async def send(chaos: str | None = None, **extra) -> httpx.Response:
+        headers = {"Authorization": f"Bearer {api_key}"}
+        if chaos:
+            headers["X-Tomato-Chaos"] = f"fail-provider={chaos}"
+        return await http.post("/v1/chat/completions", headers=headers, json={**BODY, **extra})
+
+    return send
+
+
+def called() -> list[str]:
+    return [r["provider"] for r in fake_provider.seen]
+
+
+async def test_one_blip_is_retried_on_the_same_provider(ask):
+    fake_provider.fail_once["groq"] = (503, {})
+    response = await ask()
+    assert response.headers["x-tomato-provider"] == "groq"
+    assert response.headers["x-tomato-attempts"] == "2"
+
+
+async def test_short_retry_after_is_respected(ask):
+    fake_provider.fail_once["groq"] = (429, {"retry-after": "0.05"})
+    assert (await ask()).headers["x-tomato-provider"] == "groq"
+
+
+async def test_long_retry_after_moves_on_at_once(ask):
+    fake_provider.fail_once["groq"] = (429, {"retry-after": "30"})
+    await ask()
+    assert called() == ["groq", "gemini"]
+
+
+async def test_bad_provider_key_is_not_retried(ask):
+    fake_provider.modes["groq"] = "401"
+    await ask()
+    assert called() == ["groq", "gemini"]
+
+
+async def test_timeout_moves_on_without_a_retry(ask, monkeypatch):
+    monkeypatch.setattr("app.providers.TIMEOUT", httpx.Timeout(0.2))
+    fake_provider.modes["groq"] = "slow"
+    response = await ask()
+    assert response.headers["x-tomato-provider"] == "gemini"
+    assert called() == ["groq", "gemini"]
+
+
+async def test_open_breaker_skips_the_provider_then_recovers(ask):
+    now = [0.0]
+    breaker = app.state.router.breakers["groq"] = CircuitBreaker(clock=lambda: now[0])
+    fake_provider.modes["groq"] = "500"
+    for _ in range(FAILURE_LIMIT):
+        assert (await ask()).status_code == 200
+    assert called().count("groq") == FAILURE_LIMIT  # then it stopped being called
+
+    fake_provider.modes["groq"] = "ok"
+    now[0] = COOLDOWN_SECONDS + 1
+    assert (await ask()).headers["x-tomato-provider"] == "groq"
+    assert breaker.retry_at is None
+
+
+async def test_chaos_does_not_open_the_real_breaker(ask):
+    for _ in range(FAILURE_LIMIT + 1):
+        assert (await ask(chaos="groq")).status_code == 200
+    assert app.state.router.breakers["groq:chaos"].retry_at is not None
+    assert (await ask()).headers["x-tomato-provider"] == "groq"
+
+
+async def test_broken_stream_counts_as_a_failure(ask):
+    fake_provider.modes["groq"] = "break-midway"
+    assert "stream_interrupted" in (await ask(stream=True)).text
+    assert app.state.router.breakers["groq"].failures == 1
+
+
+async def test_bad_requests_do_not_count_against_the_provider(ask):
+    fake_provider.modes["groq"] = "400"
+    assert (await ask()).status_code == 400
+    assert app.state.router.breakers["groq"].failures == 0
+
+
+async def test_chaos_under_parallel_load(ask):
+    responses = await asyncio.gather(*[ask(chaos="groq", stream=i % 2 == 0) for i in range(40)])
+    assert {r.status_code for r in responses} == {200}
+    assert "groq" not in called()
+
+
+def test_breaker_allows_one_trial_at_a_time():
+    now = [0.0]
+    breaker = CircuitBreaker(clock=lambda: now[0])
+    for _ in range(FAILURE_LIMIT - 1):
+        breaker.failure()
+    assert breaker.allow()
+    breaker.failure()
+    assert not breaker.allow()
+
+    now[0] = COOLDOWN_SECONDS
+    assert breaker.allow() and not breaker.allow()
+    breaker.failure()  # the trial failed, so it stays open
+    now[0] += COOLDOWN_SECONDS - 1
+    assert not breaker.allow()
+
+    now[0] += 1
+    assert breaker.allow()
+    breaker.success()
+    assert breaker.allow() and breaker.allow()
+
+
+def test_a_success_resets_the_count():
+    breaker = CircuitBreaker()
+    for _ in range(FAILURE_LIMIT * 2):
+        breaker.failure()
+        breaker.success()
+    assert breaker.allow()

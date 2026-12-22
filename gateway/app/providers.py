@@ -11,12 +11,27 @@ from .config import ProviderConfig
 TIMEOUT = httpx.Timeout(20.0, connect=3.0)
 
 
-class ProviderError(Exception):
-    """A provider call failed. If caller_fault is true, no other provider would accept it either."""
+RETRYABLE_STATUSES = {429, 500, 502, 503, 504}
 
-    def __init__(self, message: str, status: int | None = None, caller_fault: bool = False):
+
+class ProviderError(Exception):
+    """A provider call failed.
+
+    retryable: a second try on the same provider could work.
+    retry_after: how many seconds the provider asked us to wait, if it said.
+    caller_fault: the request itself is bad, so no provider would accept it.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        retryable: bool = False,
+        retry_after: float | None = None,
+        caller_fault: bool = False,
+    ):
         super().__init__(message)
-        self.status = status
+        self.retryable = retryable
+        self.retry_after = retry_after
         self.caller_fault = caller_fault
 
 
@@ -57,14 +72,17 @@ class Provider:
         try:
             response = await self.client.send(request, stream=stream)
         except httpx.HTTPError as exc:
-            raise ProviderError(f"{self.name}: {type(exc).__name__}") from exc
+            # A timeout already cost the caller a long wait, so move on instead of retrying.
+            retryable = not isinstance(exc, httpx.TimeoutException)
+            raise ProviderError(f"{self.name}: {type(exc).__name__}", retryable) from exc
         if response.status_code != 200:
             await response.aclose()
             # 400, 413 and 422 mean the request itself is bad. Others (401, 404, 429, 5xx)
             # are about this provider, so another one may still work.
             raise ProviderError(
                 f"{self.name}: HTTP {response.status_code}",
-                status=response.status_code,
+                retryable=response.status_code in RETRYABLE_STATUSES,
+                retry_after=_seconds(response.headers.get("retry-after")),
                 caller_fault=response.status_code in (400, 413, 422),
             )
         return response
@@ -98,6 +116,13 @@ class Provider:
             raise ProviderError(f"{self.name}: {type(exc).__name__}") from exc
         finally:
             await response.aclose()
+
+
+def _seconds(header: str | None) -> float | None:
+    try:
+        return max(0.0, float(header))
+    except (TypeError, ValueError):
+        return None  # missing, or a date, which LLM providers do not send
 
 
 def _without_extra_content(message: dict) -> dict:

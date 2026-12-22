@@ -1,5 +1,6 @@
 """A stand-in for an LLM provider. The base URL picks the behaviour: /<mode>/chat/completions."""
 
+import asyncio
 import json
 
 from fastapi import FastAPI, Request
@@ -8,6 +9,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 app = FastAPI()
 seen: list[dict] = []  # request bodies, so tests can check what the gateway sent
 modes: dict[str, str] = {}  # provider name -> behaviour, "ok" by default
+fail_once: dict[str, tuple[int, dict]] = {}  # provider name -> (status, headers) for one call
 
 USAGE = {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}
 TOOL_CALL = {
@@ -22,6 +24,11 @@ async def chat(provider: str, request: Request):
     body = await request.json()
     seen.append({"provider": provider, **body})
     mode = modes.get(provider, "ok")
+    if provider in fail_once:
+        status, headers = fail_once.pop(provider)
+        return JSONResponse({"error": {"message": "fake"}}, status_code=status, headers=headers)
+    if mode == "slow":
+        await asyncio.sleep(1)
     if mode.isdigit():
         return JSONResponse({"error": {"message": "fake"}}, status_code=int(mode))
 

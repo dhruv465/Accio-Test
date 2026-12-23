@@ -66,6 +66,8 @@ flowchart LR
 
 ## Empty answers
 
+Chats with tool calls can also move between providers. Gemini signs its tool calls and refuses a chat where the signature is missing, so the gateway adds [Google's stand-in value](https://ai.google.dev/gemini-api/docs/generate-content/thought-signatures) to calls that another provider made. In the other direction, it removes Gemini's signature.
+
 Real tests showed that a model that thinks first can use up its token limit and return an empty answer with status 200. The gateway treats this as a failure and tries the next provider. A stream is held until the first real text arrives, so this works for streams too. The empty answer's tokens still count towards the budget, because the provider bills them. It does not count against the circuit breaker, because the provider is up.
 
 ## Budgets and rate limits

@@ -164,3 +164,31 @@ async def test_model_defaults_give_way_to_the_caller(ask):
     assert sent == ["low", "high"]
     await ask(model="gemini-3.5-flash-lite")
     assert "reasoning_effort" not in fake_provider.seen[-1]
+
+
+async def test_tool_chat_can_move_between_providers(ask):
+    def call(id_, **extra):
+        return {
+            "id": id_,
+            "type": "function",
+            "function": {"name": "f", "arguments": "{}"},
+            **extra,
+        }
+
+    def chat(*calls):
+        results = [{"role": "tool", "tool_call_id": c["id"], "content": "ok"} for c in calls]
+        return [*BODY["messages"], {"role": "assistant", "tool_calls": [*calls]}, *results]
+
+    async def sent_to(provider, *calls):
+        fake_provider.seen.clear()
+        await ask(chaos="groq" if provider == "gemini" else None, messages=chat(*calls))
+        assert called() == [provider]
+        return fake_provider.seen[0]["messages"][1]["tool_calls"]
+
+    # Gemini refuses tool calls without its signature, so calls made elsewhere get a stand-in.
+    first, second = await sent_to("gemini", call("1"), call("2"))
+    assert "skip_thought_signature_validator" in str(first) and second == call("2")
+    # A real signature is left alone, and other providers never see it.
+    signed = call("1", extra_content={"google": {"thought_signature": "real"}})
+    assert await sent_to("gemini", signed, call("2")) == [signed, call("2")]
+    assert await sent_to("groq", signed) == [call("1")]

@@ -74,7 +74,9 @@ class Provider:
         else:
             body.pop("stream_options", None)
 
-        if self.name != "gemini":
+        if self.name == "gemini":
+            body["messages"] = [_with_signature(m) for m in body["messages"]]
+        else:
             # Gemini adds "extra_content" to tool calls. Other providers reject it, so
             # drop it when a conversation moves to one of them.
             body["messages"] = [_without_extra_content(m) for m in body["messages"]]
@@ -191,6 +193,20 @@ def _seconds(header: str | None) -> float | None:
         return max(0.0, float(header))
     except (TypeError, ValueError):
         return None  # missing, or a date, which LLM providers do not send
+
+
+def _with_signature(message: dict) -> dict:
+    """Gemini signs its tool calls, and refuses a conversation where the signature is missing.
+
+    When another provider made the call there is none, so we send the value Google gives for this:
+    https://ai.google.dev/gemini-api/docs/generate-content/thought-signatures
+    """
+    calls = message.get("tool_calls")
+    # Gemini signs only the first of several calls, so one signature is enough.
+    if not calls or any(c.get("extra_content") for c in calls):
+        return message
+    signature = {"google": {"thought_signature": "skip_thought_signature_validator"}}
+    return {**message, "tool_calls": [{**calls[0], "extra_content": signature}, *calls[1:]]}
 
 
 def _without_extra_content(message: dict) -> dict:

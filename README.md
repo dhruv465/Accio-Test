@@ -87,6 +87,18 @@ uv run python get_model.py ../model   # once: the embedding model for the cache,
 uv run pytest
 ```
 
+## Load test
+
+`loadtest/` starts a separate copy of the stack with its own database and a **fake provider**, so it costs nothing and does not touch real data. The fake provider waits 300 ms, then streams 40 pieces of text over about two seconds.
+
+```bash
+load="docker compose -f docker-compose.yml -f loadtest/compose.yml --profile load"
+$load build && $load run --rm load
+$load down -v   # removes only the load test's own containers and data
+```
+
+Every question is different, so each request goes through the whole path: limits, a cache search that finds nothing, routing and tracing. "Added time" is the time to the first text, minus the time the fake provider took.
+
 ## AI usage log
 
 | Date | Where AI was used | How it was checked |
@@ -102,3 +114,4 @@ uv run pytest
 | 23 Dec 2026 | Claude Code added the refund agent | Automated tests where the model asks for refunds the rules do not allow, repeats a refund, sends broken tool calls and never stops |
 | 23 Dec 2026 | Claude Code built the dashboard and admin screens | Tests of the numbers behind it, and screenshots of every page in light, dark and phone width |
 | 23 Dec 2026 | Claude Code tested Gemini and Groq on the live link, and found that 2 of 19 Groq answers were empty | The gateway now moves on to the next provider, with tests for plain and streamed replies |
+| 23 Dec 2026 | Claude Code wrote the load test, which showed that the cache search was slow and could match two questions that differ by one word | Timed each step, then fixed both: new tests for swapped words, and the same load test before and after |

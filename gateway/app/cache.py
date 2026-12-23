@@ -3,8 +3,8 @@
 A wrong answer is far worse than a missed one, so a match needs all of this:
 1. The same team, and the same request apart from the last question.
 2. Question vectors at least as similar as the team's threshold.
-3. `same_meaning`: the same numbers, names, negations and word order. Vectors alone miss these.
-   "Is it open?" and "Is it closed?" score 0.93.
+3. `same_meaning`: the same numbers, names, negations and word order, and no word swapped for
+   another. Vectors alone miss these. "Is it open?" and "Is it closed?" score 0.93.
 """
 
 import asyncio
@@ -25,6 +25,7 @@ from .teams import Team
 log = logging.getLogger("gateway.cache")
 
 CANDIDATES = 5
+NEWEST = 2000  # answers compared in one search
 
 # If one question has one of these and the other does not, they ask different things.
 DECISIVE_WORDS = """not no never none without nothing nobody neither except only
@@ -44,6 +45,12 @@ NOT_CONTRACTED = re.compile(
 FILLER_WORDS = """a an the is are was were be do does did can could would should will may i me my you your we
     our it its this that there please tell about of for to and or what which how s"""
 FILLER = set(FILLER_WORDS.split())
+# Ways to ask that do not change what is asked.
+ASKING_WORDS = """explain describe define give share show name list get process steps way ways
+    know want need help like please some any hi hello hey thanks"""
+ASKING = set(ASKING_WORDS.split())
+# Word stems, as `subjects` makes them.
+SAME_WORD = {"charg": "fe", "cost": "fe", "pric": "fe", "purchas": "order", "advic": "tip"}
 
 
 @dataclass(frozen=True)
@@ -73,6 +80,19 @@ def names(text: str) -> set[str]:
     return {w.lower() for w in re.findall(r"(?<![.?!\n] )(?<!^)(?<!\w)[A-Z]\w+", text)}
 
 
+def subjects(ws: list[str]) -> set[str]:
+    """What the question is about, in a simple form: "charges" and "fee" are the same."""
+    found = set()
+    for word in set(ws) - FILLER - ASKING:
+        for ending in ("ing", "ed", "s"):
+            if word.endswith(ending) and len(word) > len(ending) + 2:
+                word = word.removesuffix(ending)
+                break
+        word = word.removesuffix("e")
+        found.add(SAME_WORD.get(word, word))
+    return found
+
+
 def same_meaning(a: str, b: str) -> bool:
     a_words, b_words = words(a), words(b)
     if a_words == b_words:
@@ -87,6 +107,11 @@ def same_meaning(a: str, b: str) -> bool:
     if (a_set & DECISIVE) != (b_set & DECISIVE):
         return False
     if not names(a) <= b_set or not names(b) <= a_set:
+        return False
+    # In a long question, swapping one word hardly moves the vector: "... for my chicken order" and
+    # "... for my paneer order". An extra word on one side only is fine.
+    a_about, b_about = subjects(a_words), subjects(b_words)
+    if a_about - b_about and b_about - a_about:
         return False
     # "Celsius to Fahrenheit" and "Fahrenheit to Celsius" use the same words.
     shared = (a_set & b_set) - FILLER
@@ -125,18 +150,24 @@ class SemanticCache:
             return None, None
         lookup = Lookup(*parts, embedding)
         try:
-            # The index narrows this to one team and context, so comparing every row is fast.
+            # The index narrows this to one team and context. NEWEST puts a ceiling on the work.
+            # The inner SELECT around $3 matters: without it, Postgres reads the text of the
+            # vector again for every row.
             rows = await self.pool.fetch(
-                """SELECT question, reply, provider, model, 1 - (embedding <=> $3::text::vector) AS sim
-                   FROM cache_entries
-                   WHERE team_id = $1 AND context_hash = $2
-                     AND created_at > now() - make_interval(secs => $4)
-                   ORDER BY embedding <=> $3::text::vector LIMIT $5""",
+                """SELECT question, reply, provider, model, 1 - distance AS sim
+                   FROM (SELECT question, reply, provider, model,
+                                embedding <=> (SELECT $3::text::vector) AS distance
+                         FROM cache_entries
+                         WHERE team_id = $1 AND context_hash = $2
+                           AND created_at > now() - make_interval(secs => $4)
+                         ORDER BY created_at DESC LIMIT $6) newest
+                   ORDER BY distance LIMIT $5""",
                 team.id,
                 lookup.context_hash,
                 as_vector(embedding),
                 team.cache_ttl_seconds,
                 CANDIDATES,
+                NEWEST,
             )
         except (asyncpg.PostgresError, OSError) as exc:
             log.warning("cache lookup failed: %s", type(exc).__name__)

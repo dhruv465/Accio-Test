@@ -1,0 +1,28 @@
+# A separate copy of the stack for the load test, with a fake provider and its own database.
+# See "Load test" in the README for how to run it.
+name: tomato-load  # keeps its containers and data apart from the real stack
+
+services:
+  fake-llm:
+    build: {context: ., dockerfile: gateway/Dockerfile}
+    command: uvicorn fake_llm:app --app-dir /loadtest --host 0.0.0.0 --port 9000 --no-access-log
+    volumes: ["./loadtest:/loadtest:ro"]
+
+  gateway:
+    environment:
+      GROQ_API_KEY: fake
+      GROQ_BASE_URL: http://fake-llm:9000
+      GEMINI_API_KEY: ""
+      OPENAI_API_KEY: ""
+      EVAL_HOOKS_ENABLED: "true"
+      EVAL_DAILY_INR: "1000000"
+      ADMIN_TOKEN: load-test-only
+      VIEWER_TOKEN: tomato-viewer
+    ports: !override []
+
+  load:
+    build: {context: ., dockerfile: gateway/Dockerfile}
+    command: python /loadtest/run.py
+    volumes: ["./loadtest:/loadtest:ro"]
+    depends_on: [gateway, fake-llm, trace-worker]
+    profiles: [load]

@@ -116,6 +116,9 @@ async def test_a_broken_stream_is_not_stored(new_team):
         ("How do I cancel my order?", "What are the steps to cancel an order?"),
         ("best biryani in Pune", "Best biryani in pune?"),
         ("Why can't I log in?", "Why can I not log in?"),
+        ("What is the delivery fee?", "What are the delivery charges?"),
+        ("Explain how photosynthesis works", "Describe how photosynthesis works"),
+        ("How do I get a refund?", "What is the process for getting a refund?"),
     ],
 )
 def test_same_meaning(a, b):
@@ -136,6 +139,15 @@ def test_same_meaning(a, b):
         ("Best biryani in Pune", "Best biryani in Mumbai"),
         ("How do I turn on notifications?", "How do I turn off notifications?"),
         ("Does it contain nuts?", "Does it contain no nuts?"),
+        ("best biryani in pune", "best biryani in mumbai"),
+        (
+            "write a story about an apple and a river and a ladder and a saddle and a window",
+            "write a story about a candle and a river and a ladder and a saddle and a window",
+        ),
+        (
+            "my order came late and the box was open, can i get my money back for the chicken",
+            "my order came late and the box was open, can i get my money back for the paneer",
+        ),
     ],
 )
 async def test_close_questions_with_other_answers_are_misses(new_team, a, b):

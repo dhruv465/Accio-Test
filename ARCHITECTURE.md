@@ -93,6 +93,9 @@ Real tests showed that a model that thinks first can use up its token limit and 
 - **Similarity alone gives wrong answers.** With our embedding model, "Convert Celsius to Fahrenheit" and "Convert Fahrenheit to Celsius" score 0.99, while "How do I get a refund?" and "How can I get my money back?" score 0.73. No threshold separates them.
 - **So a match must also pass word checks:** the same numbers, names, negations, opposites (open and closed, before and after) and word order. This misses some good matches. A missed match costs a little money, and a wrong answer costs trust.
 - **Everything else must be identical:** the team, model, system prompt, earlier messages, settings and blocked topics. Only the last question may differ.
+- **Swapped words are a miss.** In a long question, changing "chicken" to "paneer" hardly moves the vector, so `same_meaning` also compares what the questions are about. This misses some good matches, such as "reset" and "change" my password. A wrong answer is worse than a second model call.
+- **An extra detail can still slip through.** "Refund policy" and "refund policy for groceries" can match if their vectors are close enough. A team can raise its threshold, or send `X-Tomato-Cache: skip`.
+- **A search compares at most the newest 2,000 answers** for the same team and context, so it stays fast as the table grows.
 - **Never cached:** requests with tools, hidden personal details or a chaos header, questions over 128 tokens, and answers that were cut off.
 - **The embedding model runs inside the gateway** (all-MiniLM-L6-v2, 80 MB). It took about 2 ms for a short question on a development machine, and needs no network call. It is trained mostly on English, so Hindi questions will match less often.
 - **The search compares every stored answer** for the same team and context, which an index keeps to a short list. A team with very many different questions would need an approximate vector index.

@@ -177,13 +177,17 @@ async def test_tool_chat_can_move_between_providers(ask):
 
     def chat(*calls):
         results = [{"role": "tool", "tool_call_id": c["id"], "content": "ok"} for c in calls]
-        return [*BODY["messages"], {"role": "assistant", "tool_calls": [*calls]}, *results]
+        # A real answer from fal has these empty fields too.
+        answer = {"role": "assistant", "content": None, "refusal": None, "reasoning": None}
+        return [*BODY["messages"], {**answer, "tool_calls": [*calls]}, *results]
 
     async def sent_to(provider, *calls):
         fake_provider.seen.clear()
         await ask(chaos="groq" if provider == "gemini" else None, messages=chat(*calls))
         assert called() == [provider]
-        return fake_provider.seen[0]["messages"][1]["tool_calls"]
+        answer = fake_provider.seen[0]["messages"][1]
+        assert set(answer) == {"role", "content", "tool_calls"}
+        return answer["tool_calls"]
 
     # Gemini refuses tool calls without its signature, so calls made elsewhere get a stand-in.
     first, second = await sent_to("gemini", call("1"), call("2"))
@@ -192,3 +196,12 @@ async def test_tool_chat_can_move_between_providers(ask):
     signed = call("1", extra_content={"google": {"thought_signature": "real"}})
     assert await sent_to("gemini", signed, call("2")) == [signed, call("2")]
     assert await sent_to("groq", signed) == [call("1")]
+
+
+async def test_earlier_answers_keep_only_common_fields(ask):
+    answer = {"role": "assistant", "content": "hi", "refusal": None, "reasoning": "x"}
+    refused = {"role": "assistant", "content": None, "refusal": "I can't do that."}
+    await ask(messages=[*BODY["messages"], answer, *BODY["messages"], refused, *BODY["messages"]])
+    sent = fake_provider.seen[0]["messages"]
+    assert sent[1] == {"role": "assistant", "content": "hi"}
+    assert sent[3] == {"role": "assistant", "content": "I can't do that."}

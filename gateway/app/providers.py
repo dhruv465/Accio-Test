@@ -74,6 +74,8 @@ class Provider:
         else:
             body.pop("stream_options", None)
 
+        # Apps send earlier answers back as they got them, maybe from another provider.
+        body["messages"] = [_clean_answer(m) for m in body["messages"]]
         if self.name == "gemini":
             body["messages"] = [_with_signature(m) for m in body["messages"]]
         else:
@@ -193,6 +195,18 @@ def _seconds(header: str | None) -> float | None:
         return max(0.0, float(header))
     except (TypeError, ValueError):
         return None  # missing, or a date, which LLM providers do not send
+
+
+def _clean_answer(message: dict) -> dict:
+    """Keep only the fields of an earlier answer that every provider accepts.
+
+    fal adds "refusal": null, for example, and Gemini refuses the whole chat because of it.
+    """
+    if message.get("role") != "assistant":
+        return message
+    keep = ("role", "name", "tool_calls", "function_call")
+    content = message.get("content") or message.get("refusal")
+    return {**{k: message[k] for k in keep if message.get(k)}, "content": content}
 
 
 def _with_signature(message: dict) -> dict:

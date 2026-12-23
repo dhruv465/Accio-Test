@@ -8,7 +8,7 @@ An OpenAI-compatible LLM gateway for Tomato's product teams. Built for India AI 
 | --- | --- |
 | M1 Gateway: streaming, tool calls, several providers, per-team keys | Built, tested against fake providers |
 | M2 Routing and resilience | Built, tested against fake providers: three policies, retries with backoff, fallback, circuit breaker and the chaos header |
-| M3 Budgets and rate limits | Not enforced yet. Limits are stored per team |
+| M3 Budgets and rate limits | Built, tested against fake providers: requests per minute per key, monthly rupee and token budgets per team, clear 429 errors |
 | M4 Semantic cache | Not started |
 | M5 Guardrails | Not started. Blocked topics are stored per team |
 | M6 Prompt registry and evals | Not started |
@@ -60,3 +60,4 @@ cd gateway && uv sync && uv run pytest
 | 22 Dec 2026 | Claude Code wrote the build plan and the first version of the gateway, schema, Docker setup, tests and docs | Automated tests with the official OpenAI SDK, and a run of the full Docker stack with fake providers |
 | 22 Dec 2026 | Claude Code added retries, backoff and the circuit breaker | Automated tests for each failure type, breaker recovery and 40 parallel chaos requests |
 | 23 Dec 2026 | Claude Code added the trace queue, the trace worker and the traces table | Automated tests, including a worker crash, Redis being down and a client leaving mid-stream |
+| 23 Dec 2026 | Claude Code added rate limits, budgets and usage accounting | Automated tests with 30 to 40 parallel requests, failed requests, abandoned holds and Redis being down |

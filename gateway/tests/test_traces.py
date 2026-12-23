@@ -92,6 +92,7 @@ async def test_client_leaving_is_traced(http, api_key, redis):
         if trace := await saved(redis, request_id):
             break
     assert trace["status"] == "client_left"
+    assert trace["usage_estimated"] and trace["cost_inr"] > 0
 
 
 async def test_worker_restart_neither_loses_nor_repeats_a_trace(ask, redis, monkeypatch):

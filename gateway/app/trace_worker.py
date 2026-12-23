@@ -33,6 +33,7 @@ COLUMNS = [
     "error_code",
     "prompt_tokens",
     "completion_tokens",
+    "usage_estimated",
     "cost_inr",
     "latency_ms",
     "first_token_ms",
@@ -44,7 +45,7 @@ INSERT = (
     f"INSERT INTO traces ({', '.join(COLUMNS)}) "
     f"VALUES ({', '.join(f'${i}' for i in range(1, len(COLUMNS) + 1))}) "
     "ON CONFLICT (id) DO NOTHING"
-).replace("$13", "$13::float8::numeric")  # cost_inr arrives as a float
+).replace("$14", "$14::float8::numeric")  # cost_inr arrives as a float
 
 
 def to_row(data: str) -> tuple:

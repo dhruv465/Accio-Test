@@ -38,6 +38,7 @@ class Trace:
     error_code: str | None = None
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    usage_estimated: bool = False
     cost_inr: float | None = None
     latency_ms: float = 0.0
     first_token_ms: float | None = None

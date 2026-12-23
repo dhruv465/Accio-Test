@@ -15,6 +15,7 @@ from redis.asyncio import Redis
 from .config import Model, load_settings
 from .errors import GatewayError, bad_request
 from .eval_hooks import router as eval_router
+from .limits import Hold, Limits, estimate_prompt_tokens
 from .providers import Provider, ProviderError
 from .routing import Router, parse_chaos
 from .teams import TeamStore
@@ -41,12 +42,17 @@ async def lifespan(app: FastAPI):
         app.state.teams = TeamStore(pool)
         app.state.router = Router(providers, settings.models)
         app.state.traces = TraceQueue(redis)
+        app.state.limits = Limits(
+            redis, settings.models, settings.inr_per_usd, settings.eval_daily_inr
+        )
         sender = asyncio.create_task(app.state.traces.run())
         yield
-        try:  # give the last traces a moment to leave
-            await asyncio.wait_for(app.state.traces.queue.join(), timeout=5)
+        try:  # give the last costs and traces a moment to leave
+            async with asyncio.timeout(5):
+                await app.state.limits.drain()
+                await app.state.traces.queue.join()
         except TimeoutError:
-            log.warning("shut down with traces still queued")
+            log.warning("shut down before all costs and traces were saved")
         sender.cancel()
 
 
@@ -103,13 +109,15 @@ async def chat_completions(request: Request):
     streamed = bool(body.get("stream"))
     trace = Trace(team.id, body["model"], policy, streamed)
 
+    hold = None
     handed_over = False
     try:
+        hold = await state.limits.admit(team, body, trace.id)
         if streamed:
             first, rest, model = await state.router.stream(body, policy, failing, trace.calls)
             trace.first_token_ms = trace.elapsed_ms()
             trace.served_by(model)
-            events = to_sse(first, rest, body, model, trace, state)
+            events = to_sse(first, rest, body, model, trace, hold, state)
             handed_over = True  # to_sse finishes the trace when the stream ends
             headers = {**trace_headers(trace), "Cache-Control": "no-cache"}
             return StreamingResponse(events, media_type="text/event-stream", headers=headers)
@@ -126,17 +134,33 @@ async def chat_completions(request: Request):
         raise
     finally:
         if not handed_over:
-            state.traces.finish(trace)
+            finish(state, trace, hold)
+
+
+def finish(state, trace: Trace, hold: Hold | None) -> None:
+    """The end of the hot path. Both steps run in the background, so nothing waits here."""
+    if hold:
+        tokens = (trace.prompt_tokens or 0) + (trace.completion_tokens or 0)
+        state.limits.settle(hold, trace.cost_inr or 0, tokens)
+    state.traces.finish(trace)
 
 
 async def to_sse(
-    first: dict, rest: AsyncIterator[dict], body: dict, model: Model, trace: Trace, state
+    first: dict,
+    rest: AsyncIterator[dict],
+    body: dict,
+    model: Model,
+    trace: Trace,
+    hold: Hold,
+    state,
 ) -> AsyncIterator[str]:
     wants_usage = bool((body.get("stream_options") or {}).get("include_usage"))
     usage = first.get("usage")
+    chunks = 1
     try:
         yield sse_event(first, wants_usage)
         async for chunk in rest:
+            chunks += 1
             usage = chunk.get("usage") or usage  # the last one seen is the final count
             yield sse_event(chunk, wants_usage)
         trace.status = "ok"
@@ -149,8 +173,13 @@ async def to_sse(
         error = {"message": "The provider's stream broke.", "type": "upstream_error"}
         yield f"data: {json.dumps({'error': {**error, 'code': 'stream_interrupted'}})}\n\n"
     finally:
+        if not usage:
+            # Usage comes last, so it is missing if the stream was cut short. The provider still
+            # bills for what it wrote. A chunk is roughly one token.
+            trace.usage_estimated = True
+            usage = {"prompt_tokens": estimate_prompt_tokens(body), "completion_tokens": chunks}
         trace.add_usage(usage, model, state.settings.inr_per_usd)
-        state.traces.finish(trace)
+        finish(state, trace, hold)
         await rest.aclose()  # also stops the provider call if the client disconnects
 
 

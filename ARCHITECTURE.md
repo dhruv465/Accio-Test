@@ -18,15 +18,16 @@ flowchart LR
 
 1. `teams.py` hashes the bearer key and finds the team. The result is cached for 30 seconds.
 2. `main.py` checks the few fields the gateway relies on. Other fields pass through unchanged.
-3. `routing.py` orders the models. A known model name goes first; otherwise the team's policy decides.
-4. `providers.py` calls the provider. On failure, the router retries once or tries the next model.
-5. The reply goes back in OpenAI format, as JSON or as a stream.
-6. `traces.py` puts a trace in an in-memory queue. The request is finished here.
-7. In the background, traces move to a Redis stream. `trace_worker.py` saves them to Postgres in batches.
+3. `limits.py` checks the rate limit and budgets, and holds an estimated cost.
+4. `routing.py` orders the models. A known model name goes first; otherwise the team's policy decides.
+5. `providers.py` calls the provider. On failure, the router retries once or tries the next model.
+6. The reply goes back in OpenAI format, as JSON or as a stream.
+7. The real cost replaces the hold, and `traces.py` queues a trace. Both happen in the background, so the request is finished here.
+8. In the background, traces move to a Redis stream. `trace_worker.py` saves them to Postgres in batches.
 
 ## Data model
 
-- `teams`: name, routing policy, requests per minute, rupee budget, blocked topics.
+- `teams`: name, routing policy, requests per minute, rupee and token budgets, blocked topics.
 - `api_keys`: belongs to a team. Holds a SHA-256 hash and a short prefix, never the key itself.
 - `traces`: one row per request, with provider, tokens, rupee cost, latency and every provider call. It never holds prompt or reply text.
 
@@ -55,6 +56,16 @@ flowchart LR
 - Breaker state lives in the gateway's memory. That avoids a network call per request, but several gateway processes would each learn about an outage separately.
 - Chaos failures use their own breaker, so one team's test cannot cut other teams off from a healthy provider.
 
+## Budgets and rate limits
+
+- **Rate limit:** Redis keeps the time of each request a key made in the last 60 seconds. Refused requests do not count.
+- **Budget:** each request holds an estimated cost first, then the provider's token count decides the real cost. Budgets reset each calendar month, in Indian time.
+- **Parallel requests cannot race.** All checks run in one Lua script, which Redis never interrupts.
+- **A team can go over by its last request.** We refuse a request when nothing is left, not when the estimate is larger than what is left. Otherwise a small budget could refuse requests that would have fitted.
+- **If Redis is down, requests go through unchecked.** Stopping all 40 teams seemed worse. The spend caps on the provider accounts are the backstop.
+- **When the provider reports no usage**, for example because the client left, the tokens are estimated and the trace says so.
+- **Test teams share a daily cap** (`EVAL_DAILY_INR`), because anyone can create one.
+
 ## Tracing trade-offs
 
 - **A request never waits for tracing.** If the queue is full or Redis is down, the trace is dropped and counted in `/healthz`.
@@ -64,5 +75,6 @@ flowchart LR
 
 ## Known limits
 
+- Spend totals live only in Redis. They survive a restart, but losing the Redis volume resets them.
 - `speed_rank` and `quality_rank` in `config/models.json` are starting guesses, not measurements.
 - Prices in that file are set by hand and must be checked against each provider's page. The exchange rate is the [Federal Reserve figure](https://fred.stlouisfed.org/graph/?id=DEXINUS) for 11 December 2026.

@@ -15,11 +15,14 @@ CACHE_SECONDS = 30
 @dataclass(frozen=True)
 class Team:
     id: int
+    key_id: int
     name: str
     routing_policy: str
     rpm: int | None
     budget_inr: float | None
+    token_budget: int | None
     blocked_topics: tuple[str, ...]
+    is_eval: bool
 
 
 def hash_key(api_key: str) -> str:
@@ -44,7 +47,8 @@ class TeamStore:
             return cached[1]
 
         row = await self.pool.fetchrow(
-            """SELECT t.id, t.name, t.routing_policy, t.rpm, t.budget_inr, t.blocked_topics
+            """SELECT t.id, k.id AS key_id, t.name, t.routing_policy, t.rpm, t.budget_inr,
+                      t.token_budget, t.blocked_topics, t.is_eval
                FROM api_keys k JOIN teams t ON t.id = k.team_id
                WHERE k.key_hash = $1 AND k.revoked_at IS NULL""",
             key_hash,
@@ -55,10 +59,13 @@ class TeamStore:
 
         team = Team(
             id=row["id"],
+            key_id=row["key_id"],
             name=row["name"],
             routing_policy=row["routing_policy"],
             rpm=row["rpm"],
             budget_inr=None if row["budget_inr"] is None else float(row["budget_inr"]),
+            token_budget=row["token_budget"],
+            is_eval=row["is_eval"],
             blocked_topics=tuple(row["blocked_topics"]),
         )
         self.cache[key_hash] = (time.monotonic() + CACHE_SECONDS, team)

@@ -30,6 +30,7 @@ class Settings:
     redis_url: str
     inr_per_usd: float
     eval_hooks_enabled: bool
+    eval_daily_inr: float
     providers: dict[str, ProviderConfig]
     models: list[Model]
 
@@ -52,6 +53,7 @@ def load_settings() -> Settings:
         redis_url=os.environ["REDIS_URL"],
         inr_per_usd=catalogue["inr_per_usd"],
         eval_hooks_enabled=os.environ.get("EVAL_HOOKS_ENABLED", "false").lower() == "true",
+        eval_daily_inr=float(os.environ.get("EVAL_DAILY_INR") or 200),
         providers=providers,
         models=models,
     )

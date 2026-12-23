@@ -2,6 +2,8 @@
 
 An OpenAI-compatible LLM gateway for Tomato's product teams. Built for India AI Open, Round 2 (AI Engineer, Scale).
 
+**Live:** https://16-4-95-30.sslip.io (API only for now, see `/healthz`). It runs with Docker Compose on one AWS EC2 server in Mumbai.
+
 ## Feature status
 
 | Item | Status |
@@ -61,3 +63,4 @@ cd gateway && uv sync && uv run pytest
 | 22 Dec 2026 | Claude Code added retries, backoff and the circuit breaker | Automated tests for each failure type, breaker recovery and 40 parallel chaos requests |
 | 23 Dec 2026 | Claude Code added the trace queue, the trace worker and the traces table | Automated tests, including a worker crash, Redis being down and a client leaving mid-stream |
 | 23 Dec 2026 | Claude Code added rate limits, budgets and usage accounting | Automated tests with 30 to 40 parallel requests, failed requests, abandoned holds and Redis being down |
+| 23 Dec 2026 | Claude Code deployed the stack to AWS, and fixed a false timeout in the trace worker found there | Checks against the live link, a server reboot, and a new test that fails without the fix |

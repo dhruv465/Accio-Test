@@ -129,3 +129,10 @@ async def test_full_queue_drops_instead_of_waiting():
     for _ in range(QUEUE_SIZE + 3):
         queue.finish(Trace(1, "auto", "cheapest", False))
     assert queue.dropped == 3
+
+
+async def test_a_quiet_stream_is_not_an_error(redis):
+    async with trace_worker.connect(REDIS_URL) as client:
+        await trace_worker.create_group(client)
+        wait = trace_worker.WAIT_SECONDS * 1000
+        assert await trace_worker.process_batch(client, None, ">", block_ms=wait) == 0

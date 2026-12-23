@@ -20,6 +20,7 @@ log = logging.getLogger("trace_worker")
 
 GROUP = "trace-writers"
 CONSUMER = "worker-1"  # a fixed name, so a restarted worker gets its unfinished traces back
+WAIT_SECONDS = 5  # how long one read waits for new traces
 COLUMNS = [
     "id",
     "created_at",
@@ -46,6 +47,12 @@ INSERT = (
     f"VALUES ({', '.join(f'${i}' for i in range(1, len(COLUMNS) + 1))}) "
     "ON CONFLICT (id) DO NOTHING"
 ).replace("$14", "$14::float8::numeric")  # cost_inr arrives as a float
+
+
+def connect(url: str) -> Redis:
+    # The client gives up on a reply after 5 seconds by default. A read that waits that long for
+    # new traces needs more, or every quiet moment looks like a broken connection.
+    return Redis.from_url(url, decode_responses=True, socket_timeout=WAIT_SECONDS + 5)
 
 
 def to_row(data: str) -> tuple:
@@ -90,7 +97,7 @@ async def process_batch(redis: Redis, pool: asyncpg.Pool, last_id: str, block_ms
 
 async def main() -> None:
     logging.basicConfig(level=logging.INFO)
-    redis = Redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
+    redis = connect(os.environ["REDIS_URL"])
     async with asyncpg.create_pool(os.environ["DATABASE_URL"], min_size=1, max_size=2) as pool:
         while True:
             try:
@@ -98,7 +105,7 @@ async def main() -> None:
                 while await process_batch(redis, pool, "0", block_ms=1):
                     pass
                 while True:
-                    await process_batch(redis, pool, ">", block_ms=5000)
+                    await process_batch(redis, pool, ">", block_ms=WAIT_SECONDS * 1000)
             except (RedisError, OSError, asyncpg.PostgresError, asyncpg.InterfaceError) as exc:
                 log.warning("retrying in 2 seconds: %s", type(exc).__name__)
                 await asyncio.sleep(2)

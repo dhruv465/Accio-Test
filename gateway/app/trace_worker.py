@@ -42,6 +42,8 @@ COLUMNS = [
     "cache_hit",
     "calls",
     "redactions",
+    "prompt_name",
+    "prompt_version",
 ]
 INSERT = (
     f"INSERT INTO traces ({', '.join(COLUMNS)}) "

@@ -2,6 +2,7 @@
 
 import json
 import math
+import secrets
 
 from fastapi import APIRouter, Depends, Request
 
@@ -53,6 +54,13 @@ async def create_team(request: Request) -> dict:
     if type(ttl) is not int or not 0 <= ttl <= 86400:
         raise bad_request("'cache_ttl_seconds' must be a whole number from 0 to 86400.")
 
-    teams = request.app.state.teams
-    api_key = await teams.create_eval_team(rpm, budget, topics, threshold, ttl)
+    _, api_key = await request.app.state.teams.create(
+        name=f"eval-{secrets.token_hex(6)}",
+        rpm=rpm,
+        budget_inr=budget,
+        blocked_topics=topics,
+        is_eval=True,
+        cache_threshold=threshold,
+        cache_ttl_seconds=ttl,
+    )
     return {"api_key": api_key}

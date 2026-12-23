@@ -5,6 +5,7 @@ import pytest
 
 from app.breaker import COOLDOWN_SECONDS, FAILURE_LIMIT, CircuitBreaker
 from app.main import app
+from app.providers import _error_code
 
 from . import fake_provider
 
@@ -125,3 +126,17 @@ def test_a_success_resets_the_count():
         breaker.failure()
         breaker.success()
     assert breaker.allow()
+
+
+async def test_provider_error_code_is_kept_but_not_its_message():
+    async def reason(body) -> str:
+        return await _error_code(httpx.Response(402, json=body))
+
+    message = "Your prompt 'my number is...' was refused"
+    assert await reason({"error": {"code": "insufficient_quota", "message": message}}) == (
+        " insufficient_quota"
+    )
+    gemini = [{"error": {"code": 402, "status": "RESOURCE_EXHAUSTED", "message": message}}]
+    assert await reason(gemini) == " RESOURCE_EXHAUSTED"
+    assert await reason({"error": message}) == ""
+    assert await reason([]) == ""

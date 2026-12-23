@@ -1,6 +1,7 @@
 """Talks to one LLM provider. All of ours speak the OpenAI chat format, with small differences."""
 
 import json
+import re
 from collections.abc import AsyncIterator
 
 import httpx
@@ -76,11 +77,11 @@ class Provider:
             retryable = not isinstance(exc, httpx.TimeoutException)
             raise ProviderError(f"{self.name}: {type(exc).__name__}", retryable) from exc
         if response.status_code != 200:
-            await response.aclose()
+            reason = await _error_code(response)
             # 400, 413 and 422 mean the request itself is bad. Others (401, 404, 429, 5xx)
             # are about this provider, so another one may still work.
             raise ProviderError(
-                f"{self.name}: HTTP {response.status_code}",
+                f"{self.name}: HTTP {response.status_code}{reason}",
                 retryable=response.status_code in RETRYABLE_STATUSES,
                 retry_after=_seconds(response.headers.get("retry-after")),
                 caller_fault=response.status_code in (400, 413, 422),
@@ -116,6 +117,23 @@ class Provider:
             raise ProviderError(f"{self.name}: {type(exc).__name__}") from exc
         finally:
             await response.aclose()
+
+
+async def _error_code(response: httpx.Response) -> str:
+    """The provider's short error code, such as " insufficient_quota".
+
+    We skip the error message, because it can repeat parts of the prompt.
+    """
+    try:
+        data = json.loads(await response.aread())
+        data = data[0] if isinstance(data, list) else data  # Gemini wraps it in a list
+        error = data["error"]
+        codes = [error.get(field) for field in ("status", "code", "type")]
+    except (httpx.HTTPError, ValueError, LookupError, TypeError, AttributeError):
+        return ""
+    finally:
+        await response.aclose()
+    return next((f" {c}" for c in codes if re.fullmatch(r"[A-Za-z_]{1,50}", str(c or ""))), "")
 
 
 def _seconds(header: str | None) -> float | None:

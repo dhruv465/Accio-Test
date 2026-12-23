@@ -54,6 +54,7 @@ async def gateway_url():
         REDIS_URL=REDIS_URL,
         MODELS_CONFIG=str(ROOT / "config/models.json"),
         EVAL_HOOKS_ENABLED="true",
+        ADMIN_TOKEN="admin-test",
         EMBEDDING_DIR=os.environ.get("EMBEDDING_DIR", str(ROOT / "model/onnx")),
     )
     for name in ("gemini", "openai", "groq"):
@@ -71,10 +72,12 @@ async def gateway_url():
 @pytest.fixture(autouse=True)
 def reset(monkeypatch):
     monkeypatch.setattr("app.routing.BACKOFF_SECONDS", 0.001)
+    monkeypatch.setattr("app.evals.RETRY_WAITS", [0.001, 0.001])
     fake_provider.seen.clear()
     fake_provider.modes.clear()
     fake_provider.fail_once.clear()
     fake_provider.replies.clear()
+    fake_provider.answers.clear()
     from app.main import app
 
     if hasattr(app.state, "router"):

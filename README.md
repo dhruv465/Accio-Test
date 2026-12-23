@@ -13,7 +13,7 @@ An OpenAI-compatible LLM gateway for Tomato's product teams. Built for India AI 
 | M3 Budgets and rate limits | Built, tested against fake providers: requests per minute per key, monthly rupee and token budgets per team, clear 429 errors |
 | M4 Semantic cache | Built, tested against fake providers: a local embedding model, a threshold and expiry time per team, answers never shared between teams. Hits and misses are recorded per request; the hit rate will show on the dashboard |
 | M5 Guardrails | Built, tested against fake providers: phone, email, Aadhaar and PAN hidden before the provider and the traces, blocked topics per team, JSON schema check with one repair try |
-| M6 Prompt registry and evals | Not started |
+| M6 Prompt registry and evals | Built, tested against fake providers: versions with variables, datasets with three graders, versions compared across models on accuracy, latency and cost, promote or roll back with one call. No screen for it yet |
 | M7 Observability | Partly built: every request is traced through a queue into Postgres. No dashboard yet |
 | M8 Refund agent | Not started |
 
@@ -46,6 +46,22 @@ Add `-H "X-Tomato-Chaos: fail-provider=gemini"` to see fallback. The `X-Tomato-P
 
 Ask the same thing in other words to see the cache: `X-Tomato-Cache` says `hit`, `miss` or `skip`. Send `X-Tomato-Cache: skip` to force a new answer. `POST /api/eval/team` also accepts `cache_threshold` (0 to 1) and `cache_ttl_seconds` (0 turns the cache off).
 
+## Saved prompts and evals
+
+Set `ADMIN_TOKEN` in `.env`, then use it as the bearer token for `/api/admin`:
+
+```sh
+A='Authorization: Bearer <ADMIN_TOKEN>'; T=localhost:8000/api/admin/teams
+curl -H "$A" $T -d '{"name": "support"}'                      # returns {"id": 1, "api_key": "tmt_..."}
+curl -H "$A" $T/1/prompts -d '{"name": "is-refund", "messages": [{"role": "user", "content": "Is this a refund request? Answer yes or no. {{text}}"}]}'
+curl -H "$A" $T/1/datasets -d '{"name": "refunds", "grader": "exact", "items": [{"variables": {"text": "money back"}, "expected": "yes"}]}'
+curl -H "$A" $T/1/evals -d '{"prompt": "is-refund", "dataset": "refunds", "versions": [1], "models": ["gemini-2.5-flash-lite", "openai/gpt-oss-20b"]}'
+curl -H "$A" $T/1/evals/1                                     # accuracy, latency and cost
+curl -H "$A" $T/1/prompts/is-refund/promote -d '{"version": 1}'
+```
+
+An app then sends `{"prompt": {"name": "is-refund", "variables": {"text": "..."}}}` to `/v1/chat/completions` instead of `messages`, and always gets the live version.
+
 ## Run the tests
 
 The tests need two local services:
@@ -70,3 +86,4 @@ uv run pytest
 | 23 Dec 2026 | Claude Code deployed the stack to AWS, and fixed a false timeout in the trace worker found there | Checks against the live link, a server reboot, and a new test that fails without the fix |
 | 23 Dec 2026 | Claude Code added the guardrails | Automated tests with order IDs that look like phone numbers, paraphrased topics, and bad JSON in plain and streamed replies |
 | 23 Dec 2026 | Claude Code added the semantic cache | Measured similarity on 19 question pairs. Opposite questions scored up to 0.99, so it added word checks, tested on 10 such pairs |
+| 23 Dec 2026 | Claude Code added the prompt registry and evals | Automated tests with two versions on two models, a failing model, ten saves at once, and promote and rollback |

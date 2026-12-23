@@ -50,12 +50,19 @@ class Router:
     # In the methods below, every provider call is added to `calls`, which ends up in the trace.
 
     async def complete(
-        self, request: dict, policy: str, failing: set[str], calls: list[dict]
+        self,
+        request: dict,
+        policy: str,
+        failing: set[str],
+        calls: list[dict],
+        only: str | None = None,
     ) -> tuple[dict, Model]:
+        """`only` names the one model to use, with no fallback."""
+
         async def call(model: Model) -> dict:
             return await self.providers[model.provider].complete(request, model.name)
 
-        reply, model, _ = await self._first_success(request, policy, failing, calls, call)
+        reply, model, _ = await self._first_success(request, policy, failing, calls, call, only)
         return reply, model
 
     async def stream(
@@ -86,8 +93,10 @@ class Router:
         failing: set[str],
         calls: list[dict],
         call: Callable[[Model], Awaitable[T]],
+        only: str | None = None,
     ) -> tuple[T, Model, CircuitBreaker]:
-        for model in plan_route(self.models, request["model"], policy):
+        models = [m for m in self.models if only in (None, m.name)]
+        for model in plan_route(models, request["model"], policy):
             chaos = model.provider in failing
             # Chaos failures are not real, so they get their own breaker. Otherwise one team's
             # test would cut every other team off from a healthy provider.

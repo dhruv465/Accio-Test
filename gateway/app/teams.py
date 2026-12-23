@@ -3,11 +3,12 @@
 import hashlib
 import secrets
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
+from decimal import Decimal
 
 import asyncpg
 
-from .errors import invalid_key
+from .errors import GatewayError, invalid_key
 
 CACHE_SECONDS = 30
 
@@ -25,6 +26,17 @@ class Team:
     is_eval: bool
     cache_threshold: float
     cache_ttl_seconds: int
+
+
+TEAM_COLUMNS = ", ".join(f"t.{f.name}" for f in fields(Team) if f.name != "key_id")
+
+
+def to_team(row: asyncpg.Record) -> Team:
+    values = dict(row)
+    if values["budget_inr"] is not None:
+        values["budget_inr"] = float(values["budget_inr"])
+    values["blocked_topics"] = tuple(values["blocked_topics"])
+    return Team(**values)
 
 
 def hash_key(api_key: str) -> str:
@@ -49,54 +61,40 @@ class TeamStore:
             return cached[1]
 
         row = await self.pool.fetchrow(
-            """SELECT t.id, k.id AS key_id, t.name, t.routing_policy, t.rpm, t.budget_inr,
-                      t.token_budget, t.blocked_topics, t.is_eval,
-                      t.cache_threshold, t.cache_ttl_seconds
-               FROM api_keys k JOIN teams t ON t.id = k.team_id
-               WHERE k.key_hash = $1 AND k.revoked_at IS NULL""",
+            f"""SELECT k.id AS key_id, {TEAM_COLUMNS}
+                FROM api_keys k JOIN teams t ON t.id = k.team_id
+                WHERE k.key_hash = $1 AND k.revoked_at IS NULL""",
             key_hash,
         )
         if row is None:
             self.cache.pop(key_hash, None)
             raise invalid_key()
 
-        team = Team(
-            id=row["id"],
-            key_id=row["key_id"],
-            name=row["name"],
-            routing_policy=row["routing_policy"],
-            rpm=row["rpm"],
-            budget_inr=None if row["budget_inr"] is None else float(row["budget_inr"]),
-            token_budget=row["token_budget"],
-            is_eval=row["is_eval"],
-            cache_threshold=row["cache_threshold"],
-            cache_ttl_seconds=row["cache_ttl_seconds"],
-            blocked_topics=tuple(row["blocked_topics"]),
-        )
+        team = to_team(row)
         self.cache[key_hash] = (time.monotonic() + CACHE_SECONDS, team)
         return team
 
-    async def create_eval_team(
-        self,
-        rpm: int | None,
-        budget_inr: float | None,
-        blocked_topics: list[str],
-        cache_threshold: float,
-        cache_ttl_seconds: int,
-    ) -> str:
+    async def get(self, team_id: int) -> Team:
+        row = await self.pool.fetchrow(
+            f"SELECT 0 AS key_id, {TEAM_COLUMNS} FROM teams t WHERE t.id = $1", team_id
+        )
+        if row is None:
+            raise GatewayError(404, "No team with this id.", "invalid_request_error", "not_found")
+        return to_team(row)
+
+    async def create(self, **settings) -> tuple[int, str]:
         """Create a team with one key. The key is returned once and never stored."""
         api_key = "tmt_" + secrets.token_urlsafe(32)
+        # The column names come from our own code, never from a caller.
+        columns = ", ".join(settings)
+        values = ", ".join(f"${i}" for i in range(1, len(settings) + 1))
         async with self.pool.acquire() as conn, conn.transaction():
             team_id = await conn.fetchval(
-                """INSERT INTO teams (name, rpm, budget_inr, blocked_topics, is_eval,
-                                      cache_threshold, cache_ttl_seconds)
-                   VALUES ($1, $2, $3::float8::numeric, $4, TRUE, $5, $6) RETURNING id""",
-                f"eval-{secrets.token_hex(6)}",
-                rpm,
-                budget_inr,
-                blocked_topics,
-                cache_threshold,
-                cache_ttl_seconds,
+                f"INSERT INTO teams ({columns}) VALUES ({values}) RETURNING id",
+                *[
+                    Decimal(str(v)) if name == "budget_inr" and v is not None else v
+                    for name, v in settings.items()
+                ],
             )
             await conn.execute(
                 "INSERT INTO api_keys (team_id, key_hash, key_prefix) VALUES ($1, $2, $3)",
@@ -104,4 +102,4 @@ class TeamStore:
                 hash_key(api_key),
                 api_key[:8],
             )
-        return api_key
+        return team_id, api_key

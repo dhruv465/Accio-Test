@@ -45,6 +45,8 @@ class Trace:
     fell_back: bool = False
     cache_hit: bool | None = None  # None: the cache was not used
     redactions: dict[str, int] = field(default_factory=dict)
+    prompt_name: str | None = None
+    prompt_version: int | None = None
     calls: list[dict] = field(default_factory=list)
     guard_calls: list[dict] = field(default_factory=list)  # topic checks and JSON repairs
 

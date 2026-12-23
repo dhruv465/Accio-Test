@@ -33,6 +33,7 @@ flowchart LR
 
 - `teams`: name, routing policy, requests per minute, rupee and token budgets, cache threshold and expiry, blocked topics.
 - `api_keys`: belongs to a team. Holds a SHA-256 hash and a short prefix, never the key itself.
+- `prompts`, `prompt_versions`, `datasets`, `eval_runs`, `eval_results`: the prompt library and its test results, each owned by a team.
 - `cache_entries`: a question, its vector and the answer, for one team. Expired rows are deleted every 5 minutes.
 - `traces`: one row per request, with provider, tokens, rupee cost, latency and every provider call. It never holds prompt or reply text.
 
@@ -91,6 +92,16 @@ flowchart LR
 - **The embedding model runs inside the gateway** (all-MiniLM-L6-v2, 80 MB). It took about 2 ms for a short question on a development machine, and needs no network call. It is trained mostly on English, so Hindi questions will match less often.
 - **The search compares every stored answer** for the same team and context, which an index keeps to a short list. A team with very many different questions would need an approximate vector index.
 - **A hit still counts towards requests per minute**, but costs no money and reports zero tokens.
+
+## Prompts and evals
+
+- **A saved version never changes.** An edit is a new version, so old eval results stay true.
+- **Promoting moves one pointer** (`prompts.live_version`). Requests read the live version from a cache that lasts 10 seconds, so no deploy is needed. Rolling back is the same step.
+- **Evals pin each call to one model**, with no fallback and temperature 0. An answer from another model would spoil the comparison.
+- **A failed call counts as a wrong answer**, and the number of errors is shown beside the accuracy.
+- **Grading is plain code**: exact match, contains, or equal JSON. It is cheap and repeatable, but cannot judge tone or free text.
+- **Eval calls use the team's budget** and appear in its traces with the policy `eval`.
+- **A run lives in the gateway process.** A restart stops it, and it is then marked as failed.
 
 ## Tracing trade-offs
 

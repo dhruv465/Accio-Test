@@ -13,13 +13,16 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from redis.asyncio import Redis
 
 from . import json_output, topics
+from .admin import router as admin_router
 from .cache import Lookup, SemanticCache, as_reply
 from .config import Model, load_settings
 from .embeddings import Embedder
 from .errors import GatewayError, bad_request
 from .eval_hooks import router as eval_router
+from .evals import EvalRunner
 from .limits import Hold, Limits, estimate_prompt_tokens
 from .pii import redact_request
+from .prompts import PromptStore
 from .providers import Provider, ProviderError
 from .routing import Router, parse_chaos
 from .teams import Team, TeamStore
@@ -50,6 +53,15 @@ async def lifespan(app: FastAPI):
             redis, settings.models, settings.inr_per_usd, settings.eval_daily_inr
         )
         app.state.cache = SemanticCache(pool, Embedder(settings.embedding_dir))
+        app.state.prompts = PromptStore(pool)
+        app.state.evals = EvalRunner(
+            pool,
+            app.state.router,
+            app.state.limits,
+            app.state.traces,
+            settings.inr_per_usd,
+        )
+        await app.state.evals.fail_unfinished()
         background = [
             asyncio.create_task(app.state.traces.run()),
             asyncio.create_task(app.state.cache.clean_up()),
@@ -68,6 +80,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Tomato AI Gateway", lifespan=lifespan)
 app.include_router(eval_router)
+app.include_router(admin_router)
 
 
 @app.exception_handler(GatewayError)
@@ -89,8 +102,9 @@ async def read_chat_request(request: Request) -> dict:
         raise bad_request("The body must be valid JSON.") from None
     if not isinstance(body, dict):
         raise bad_request("The body must be a JSON object.")
-    messages = body.get("messages")
-    if not isinstance(messages, list) or not messages:
+    # A saved prompt brings its own messages, so the caller's are optional then.
+    messages = body.get("messages") or ([] if body.get("prompt") else None)
+    if not isinstance(messages, list) or not (messages or body.get("prompt")):
         raise bad_request("'messages' must be a non-empty list.")
     if not all(isinstance(m, dict) and isinstance(m.get("role"), str) for m in messages):
         raise bad_request("Each message must be an object with a 'role'.")
@@ -108,6 +122,8 @@ def trace_headers(trace: Trace) -> dict[str, str]:
         "X-Tomato-Attempts": str(len(trace.calls)),
         "X-Tomato-Cache": {True: "hit", False: "miss", None: "skip"}[trace.cache_hit],
     }
+    if trace.prompt_version:
+        headers["X-Tomato-Prompt-Version"] = str(trace.prompt_version)
     if trace.redactions:
         headers["X-Tomato-Redacted"] = ",".join(sorted(trace.redactions))
     return headers
@@ -177,12 +193,15 @@ async def chat_completions(request: Request):
     state = request.app.state
     team = await state.teams.authenticate(request.headers.get("authorization"))
     body = await read_chat_request(request)
+    body, prompt = await state.prompts.expand(team.id, body)
     validator = json_output.get_validator(body)
     body, redactions = redact_request(body)  # from here on, nothing sees the personal details
     failing = parse_chaos(request.headers.get("x-tomato-chaos"))
     policy = team.routing_policy
     streamed = bool(body.get("stream"))
     trace = Trace(team.id, body["model"], policy, streamed, redactions=redactions)
+    if prompt:
+        trace.prompt_name, trace.prompt_version = prompt.name, prompt.version
 
     hold = None
     handed_over = False

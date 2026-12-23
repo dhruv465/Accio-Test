@@ -2,7 +2,9 @@
 
 An OpenAI-compatible LLM gateway for Tomato's product teams. Built for India AI Open, Round 2 (AI Engineer, Scale).
 
-**Live:** https://16-4-95-30.sslip.io (API only for now, see `/healthz`). It runs with Docker Compose on one AWS EC2 server in Mumbai.
+**Live:** https://16-4-95-30.sslip.io. It runs with Docker Compose on one AWS EC2 server in Mumbai.
+
+**Test login for the dashboard:** use the access token `tomato-viewer`. It can look at everything but change nothing. For an API key, call `POST /api/eval/team` as shown below.
 
 ## Feature status
 
@@ -11,10 +13,10 @@ An OpenAI-compatible LLM gateway for Tomato's product teams. Built for India AI 
 | M1 Gateway: streaming, tool calls, several providers, per-team keys | Built, tested against fake providers |
 | M2 Routing and resilience | Built, tested against fake providers: three policies, retries with backoff, fallback, circuit breaker and the chaos header |
 | M3 Budgets and rate limits | Built, tested against fake providers: requests per minute per key, monthly rupee and token budgets per team, clear 429 errors |
-| M4 Semantic cache | Built, tested against fake providers: a local embedding model, a threshold and expiry time per team, answers never shared between teams. Hits and misses are recorded per request; the hit rate will show on the dashboard |
+| M4 Semantic cache | Built, tested against fake providers: a local embedding model, a threshold and expiry time per team, answers never shared between teams. Hits and misses are recorded per request; the hit rate is on the dashboard |
 | M5 Guardrails | Built, tested against fake providers: phone, email, Aadhaar and PAN hidden before the provider and the traces, blocked topics per team, JSON schema check with one repair try |
-| M6 Prompt registry and evals | Built, tested against fake providers: versions with variables, datasets with three graders, versions compared across models on accuracy, latency and cost, promote or roll back with one call. No screen for it yet |
-| M7 Observability | Partly built: every request is traced through a queue into Postgres. No dashboard yet |
+| M6 Prompt registry and evals | Built, tested against fake providers: versions with variables, datasets with three graders, versions compared across models on accuracy, latency and cost, promote or roll back with one click or call |
+| M7 Observability | Built: every request is traced, and the dashboard shows p50 and p95 latency, error rate, spend by team, cache hit rate and each provider call |
 | M8 Refund agent | Built, tested against fake providers: looks up mock orders and issues refunds, with every model call going through the gateway and traced |
 
 ## Run it
@@ -55,7 +57,7 @@ A='Authorization: Bearer <ADMIN_TOKEN>'; T=localhost:8000/api/admin/teams
 curl -H "$A" $T -d '{"name": "support"}'                      # returns {"id": 1, "api_key": "tmt_..."}
 curl -H "$A" $T/1/prompts -d '{"name": "is-refund", "messages": [{"role": "user", "content": "Is this a refund request? Answer yes or no. {{text}}"}]}'
 curl -H "$A" $T/1/datasets -d '{"name": "refunds", "grader": "exact", "items": [{"variables": {"text": "money back"}, "expected": "yes"}]}'
-curl -H "$A" $T/1/evals -d '{"prompt": "is-refund", "dataset": "refunds", "versions": [1], "models": ["gemini-2.5-flash-lite", "openai/gpt-oss-20b"]}'
+curl -H "$A" $T/1/evals -d '{"prompt": "is-refund", "dataset": "refunds", "versions": [1], "models": ["gemini-3.5-flash-lite", "openai/gpt-oss-20b"]}'
 curl -H "$A" $T/1/evals/1                                     # accuracy, latency and cost
 curl -H "$A" $T/1/prompts/is-refund/promote -d '{"version": 1}'
 ```
@@ -98,3 +100,4 @@ uv run pytest
 | 23 Dec 2026 | Claude Code added the semantic cache | Measured similarity on 19 question pairs. Opposite questions scored up to 0.99, so it added word checks, tested on 10 such pairs |
 | 23 Dec 2026 | Claude Code added the prompt registry and evals | Automated tests with two versions on two models, a failing model, ten saves at once, and promote and rollback |
 | 23 Dec 2026 | Claude Code added the refund agent | Automated tests where the model asks for refunds the rules do not allow, repeats a refund, sends broken tool calls and never stops |
+| 23 Dec 2026 | Claude Code built the dashboard and admin screens | Tests of the numbers behind it, and screenshots of every page in light, dark and phone width |

@@ -9,6 +9,7 @@ x-gateway: &gateway
     EVAL_HOOKS_ENABLED: ${EVAL_HOOKS_ENABLED:-false}
     EVAL_DAILY_INR: ${EVAL_DAILY_INR:-200}
     ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+    VIEWER_TOKEN: ${VIEWER_TOKEN:-tomato-viewer}
 
 services:
   postgres:

@@ -52,9 +52,11 @@ async def gateway_url():
     os.environ.update(
         DATABASE_URL=database_url,
         REDIS_URL=REDIS_URL,
-        MODELS_CONFIG=str(ROOT / "config/models.json"),
+        # Fixed prices, so a real price change does not change which provider the tests expect.
+        MODELS_CONFIG=str(Path(__file__).with_name("models.json")),
         EVAL_HOOKS_ENABLED="true",
         ADMIN_TOKEN="admin-test",
+        VIEWER_TOKEN="viewer-test",
         EMBEDDING_DIR=os.environ.get("EMBEDDING_DIR", str(ROOT / "model/onnx")),
     )
     for name in ("gemini", "openai", "groq"):

@@ -4,10 +4,12 @@ import httpx
 import pytest
 from openai import APIError, AsyncOpenAI, AuthenticationError
 
+from app.config import load_settings
 from app.main import app
 from app.routing import parse_chaos, plan_route
 
 from . import fake_provider
+from .conftest import ROOT
 
 HELLO = [{"role": "user", "content": "hello"}]
 TOOLS = [{"type": "function", "function": {"name": "get_order", "parameters": {"type": "object"}}}]
@@ -184,7 +186,7 @@ async def test_eval_hooks_can_be_switched_off(http):
 
 
 async def test_token_limit_uses_each_providers_field_name(client):
-    for model in ("gpt-6-luna", "gemini-2.5-flash-lite"):
+    for model in ("gpt-6-luna", "gemini-3.5-flash-lite"):
         await client.chat.completions.create(model=model, messages=HELLO, max_tokens=50)
     openai_body, gemini_body = fake_provider.seen
     assert openai_body["max_completion_tokens"] == 50 and "max_tokens" not in openai_body
@@ -210,3 +212,10 @@ def test_parse_chaos():
 
 async def test_health(http: httpx.AsyncClient):
     assert (await http.get("/healthz")).json()["status"] == "ok"
+
+
+def test_the_real_model_catalogue_loads(gateway_url, monkeypatch):
+    monkeypatch.setenv("MODELS_CONFIG", str(ROOT / "config/models.json"))
+    settings = load_settings()
+    assert {m.provider for m in settings.models} == {"gemini", "openai", "groq"}
+    assert all(m.input_usd_per_million > 0 for m in settings.models)

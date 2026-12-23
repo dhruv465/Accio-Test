@@ -32,6 +32,7 @@ class Settings:
     eval_hooks_enabled: bool
     eval_daily_inr: float
     admin_token: str
+    viewer_token: str
     embedding_dir: Path
     providers: dict[str, ProviderConfig]
     models: list[Model]
@@ -57,6 +58,7 @@ def load_settings() -> Settings:
         eval_hooks_enabled=os.environ.get("EVAL_HOOKS_ENABLED", "false").lower() == "true",
         eval_daily_inr=float(os.environ.get("EVAL_DAILY_INR") or 200),
         admin_token=os.environ.get("ADMIN_TOKEN", "").strip(),
+        viewer_token=os.environ.get("VIEWER_TOKEN", "").strip(),
         embedding_dir=Path(os.environ.get("EMBEDDING_DIR") or "/srv/model/onnx"),
         providers=providers,
         models=models,

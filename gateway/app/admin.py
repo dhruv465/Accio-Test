@@ -13,13 +13,22 @@ from .routing import POLICIES
 MAX_ITEMS = 200
 
 
-def require_admin(request: Request) -> None:
-    token = request.app.state.settings.admin_token
-    if not token:
-        raise not_found("The admin API is switched off.")
+def has_token(request: Request, token: str) -> bool:
     given = request.headers.get("authorization", "")
-    if not secrets.compare_digest(given.encode(), f"Bearer {token}".encode()):
+    return bool(token) and secrets.compare_digest(given.encode(), f"Bearer {token}".encode())
+
+
+def require_reader(request: Request) -> None:
+    """The admin token can do everything. The viewer token can only look."""
+    settings = request.app.state.settings
+    if not settings.admin_token:
+        raise not_found("The admin API is switched off.")
+    if has_token(request, settings.admin_token):
+        return
+    if not has_token(request, settings.viewer_token):
         raise invalid_key()
+    if request.method != "GET":
+        raise GatewayError(403, "This login can only look.", "permission_error", "read_only")
 
 
 def not_found(message: str) -> GatewayError:
@@ -50,7 +59,16 @@ def number(body: dict, field: str, kinds: tuple = (int,)) -> float | None:
     return value
 
 
-router = APIRouter(prefix="/api/admin", dependencies=[Depends(require_admin)])
+router = APIRouter(prefix="/api/admin", dependencies=[Depends(require_reader)])
+
+
+@router.get("/me")
+async def me(request: Request) -> dict:
+    settings = request.app.state.settings
+    return {
+        "can_edit": has_token(request, settings.admin_token),
+        "models": [m.name for m in settings.models],
+    }
 
 
 @router.get("/teams")

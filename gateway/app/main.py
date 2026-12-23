@@ -5,11 +5,13 @@ import json
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import asyncpg
 import httpx
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from redis.asyncio import Redis
 
 from . import json_output, topics
@@ -21,6 +23,7 @@ from .errors import GatewayError, bad_request
 from .eval_hooks import router as eval_router
 from .evals import EvalRunner
 from .limits import Hold, Limits, estimate_prompt_tokens
+from .metrics import router as metrics_router
 from .pii import redact_request
 from .prompts import PromptStore
 from .providers import Provider, ProviderError
@@ -81,11 +84,18 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Tomato AI Gateway", lifespan=lifespan)
 app.include_router(eval_router)
 app.include_router(admin_router)
+app.include_router(metrics_router)
+app.mount("/dashboard", StaticFiles(directory=Path(__file__).parent / "static", html=True))
 
 
 @app.exception_handler(GatewayError)
 async def gateway_error(_: Request, exc: GatewayError) -> JSONResponse:
     return JSONResponse(exc.body, status_code=exc.status, headers=exc.headers)
+
+
+@app.get("/", include_in_schema=False)
+async def home() -> RedirectResponse:
+    return RedirectResponse("/dashboard/")
 
 
 @app.get("/healthz")

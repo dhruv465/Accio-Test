@@ -1,0 +1,25 @@
+{
+  "inr_per_usd": 92.33,
+  "providers": {
+    "gemini": {
+      "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "api_key_env": "GEMINI_API_KEY",
+      "max_tokens_field": "max_tokens"
+    },
+    "openai": {
+      "base_url": "https://api.openai.com/v1",
+      "api_key_env": "OPENAI_API_KEY",
+      "max_tokens_field": "max_completion_tokens"
+    },
+    "groq": {
+      "base_url": "https://api.groq.com/openai/v1",
+      "api_key_env": "GROQ_API_KEY",
+      "max_tokens_field": "max_completion_tokens"
+    }
+  },
+  "models": [
+    {"name": "gemini-3.5-flash-lite", "provider": "gemini", "input_usd_per_million": 0.10, "output_usd_per_million": 0.40, "speed_rank": 2, "quality_rank": 3},
+    {"name": "gpt-6-luna", "provider": "openai", "input_usd_per_million": 0.10, "output_usd_per_million": 0.50, "speed_rank": 3, "quality_rank": 1},
+    {"name": "openai/gpt-oss-20b", "provider": "groq", "input_usd_per_million": 0.075, "output_usd_per_million": 0.30, "speed_rank": 1, "quality_rank": 2}
+  ]
+}

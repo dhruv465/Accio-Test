@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tomato AI Platform</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<form id="login" hidden>
+  <h1>Tomato AI Platform</h1>
+  <label for="token">Access token</label>
+  <input id="token" type="password" autocomplete="current-password" required>
+  <button>Sign in</button>
+  <p id="login-error" role="alert"></p>
+</form>
+<div id="app" hidden>
+  <header>
+    <h1>Tomato AI Platform</h1>
+    <nav id="tabs"></nav>
+    <button id="sign-out" class="quiet">Sign out</button>
+  </header>
+  <main id="page"></main>
+</div>
+<div id="tip" role="status" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

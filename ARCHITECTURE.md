@@ -119,6 +119,13 @@ flowchart LR
 - **Traces can still be lost** if the gateway is killed before its in-memory queue reaches Redis.
 - **Cost uses the provider's token counts**, our price table and a fixed exchange rate, all set in `config/models.json`.
 
+## Dashboard
+
+- **It is plain HTML and JavaScript served by the gateway**, with no framework and no build step. That keeps the small server free and the code short, but a larger team would outgrow it.
+- **Refusals are not errors.** A request stopped by a limit or a blocked topic is counted apart, because the gateway did its job. The error rate is failed requests divided by the rest.
+- **Percentiles are worked out from raw traces** on each view. This is exact, but it slows down with millions of rows. The next step would be totals saved per minute.
+- **Two access tokens:** the admin one can change things, and the viewer one can only look.
+
 ## Known limits
 
 - Spend totals live only in Redis. They survive a restart, but losing the Redis volume resets them.

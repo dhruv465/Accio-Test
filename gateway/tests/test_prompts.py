@@ -128,7 +128,7 @@ async def run_eval(team, **extra) -> dict:
         "prompt": "is-refund",
         "dataset": "refunds",
         "versions": [1, 2],
-        "models": ["openai/gpt-oss-20b", "gemini-2.5-flash-lite"],
+        "models": ["openai/gpt-oss-20b", "gemini-3.5-flash-lite"],
         **extra,
     }
     started = await team.admin("evals", body)
@@ -162,7 +162,7 @@ async def test_a_failing_model_gets_no_help_from_others(team):
     fake_provider.modes["gemini"] = "429"
     run = await run_eval(team)
     errors = {(s["version"], s["model"]): s["errors"] for s in run["summary"]}
-    assert errors[(1, "gemini-2.5-flash-lite")] == 2
+    assert errors[(1, "gemini-3.5-flash-lite")] == 2
     assert errors[(1, "openai/gpt-oss-20b")] == 0
     assert run["status"] == "done"
 

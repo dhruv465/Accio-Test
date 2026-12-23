@@ -11,14 +11,15 @@ services:
   gateway:
     environment:
       GROQ_API_KEY: fake
-      GROQ_BASE_URL: http://fake-llm:9000
+      GROQ_BASE_URL: ${FAKE_LLM_URL:-http://fake-llm:9000}
       GEMINI_API_KEY: ""
       OPENAI_API_KEY: ""
       EVAL_HOOKS_ENABLED: "true"
       EVAL_DAILY_INR: "1000000"
       ADMIN_TOKEN: load-test-only
       VIEWER_TOKEN: tomato-viewer
-    ports: !override []
+    # To send the load from another machine, set FAKE_LLM_URL and bind this to the private address.
+    ports: !override ["${LOAD_BIND:-127.0.0.1}:8100:8000"]
 
   load:
     build: {context: ., dockerfile: gateway/Dockerfile}

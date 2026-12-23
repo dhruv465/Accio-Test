@@ -87,10 +87,11 @@ def line(name: str, values: list[float]) -> str:
 
 
 def report(streams: int, seconds: float, results: list[dict]) -> None:
-    good = [r for r in results if r["ok"]]
+    good = [r for r in results if r["ok"] and "added" in r]
+    hits = sum(r["ok"] for r in results) - len(good)  # a cached answer has no provider time
     errors = [r.get("error", "the stream ended early") for r in results if not r["ok"]]
     print(
-        f"\n{streams} streams at once for {seconds:.0f} s: {len(good)} good, {len(errors)} failed"
+        f"\n{streams} streams at once for {seconds:.0f} s: {len(good) + hits} good, {len(errors)} failed"
     )
     for error in sorted(set(errors))[:5]:
         print(f"  {errors.count(error)} x {error}")
@@ -113,7 +114,7 @@ def report(streams: int, seconds: float, results: list[dict]) -> None:
         steps["provider"] = steps.get("provider", 0) - held
         steps["other"] = added - sum(steps.values())
         print(f"  average for {name}: " + ", ".join(f"{k} {v:.1f}" for k, v in steps.items()))
-    print(f"  cache hits: {sum(r['cache'] == 'hit' for r in good)}")
+    print(f"  cache hits, left out above: {hits}")
 
 
 async def saved_requests(client: httpx.AsyncClient) -> int:

@@ -125,7 +125,23 @@ $load down -v   # removes only the load test's own containers and data
 
 Every question is different, so each request goes through the whole path: limits, a cache search that finds nothing, routing and tracing. The `Server-Timing` response header shows how long each step took, and the test adds these up for the slowest requests. "Added time" is the time to the first text, minus the time the fake provider took.
 
-Results on the live server (AWS t3.small, 2 shared CPUs, 2 GB) on 23 December 2026, with 50 streams at once for 40 seconds. In the first three rows, the load generator and the fake provider ran on the same server and used about half of one CPU. In the other rows, they ran on a second t3.small in the same network, so the gateway had its server to itself.
+**The target of 50 ms at p95 is met with 50 streams at once** on the live server, an AWS c7i-flex.large (2 CPUs, 4 GB). These are all the runs we made on it, on 23 December 2026, for 40 seconds each. The load generator and the fake provider ran on a second server in the same network. No request failed.
+
+| Added before the first text | p50 | p95 | p99 | Failed |
+| --- | --- | --- | --- | --- |
+| 50 streams, run 1 | 11 ms | 26 ms | 45 ms | 0 of 1,058 |
+| 50 streams, run 2 | 12 ms | 24 ms | 58 ms | 0 of 1,059 |
+| 50 streams, run 3 | 13 ms | 48 ms | 156 ms | 0 of 1,044 |
+| 50 streams, run 4 | 12 ms | 25 ms | 66 ms | 0 of 1,058 |
+| 50 streams, run 5 | 13 ms | 21 ms | 35 ms | 0 of 1,053 |
+| 50 streams, run 6 | 12 ms | 23 ms | 57 ms | 0 of 1,058 |
+| 100 streams, one run | 18 ms | 80 ms | 303 ms | 0 of 2,092 |
+
+**What breaks first with more load:** the slowest requests. With 100 streams, p95 is already over 50 ms, although the processor is only about 42% busy (22% with 50 streams). The gateway is one Python process, so one busy moment makes every stream wait. The slowest steps are the embedding and the cache search.
+
+### Before: a smaller server missed the target
+
+The first server was a t3.small (2 shared CPUs, 2 GB). In the first three rows, the load generator ran on the same server.
 
 | Added before the first text | p50 | p95 | p99 | Failed |
 | --- | --- | --- | --- | --- |
@@ -141,10 +157,7 @@ Results on the live server (AWS t3.small, 2 shared CPUs, 2 GB) on 23 December 20
 | After moving, run 4 | 22 ms | 108 ms | 404 ms | 0 of 1,037 |
 | After moving, run 5 | 26 ms | 147 ms | 526 ms | 0 of 1,039 |
 
-**The target of 50 ms at p95 is not met.** The typical request gets 21 to 29 ms. The best run missed the target by 4 ms, and it was the only one that did not include the start of a minute.
-
-- **What slows the rest:** in the first seconds of every minute, AWS gives up to 65% of the server's processor time to someone else (`st` in `vmstat`). It happens with no load too, it stayed after we moved the server to other hardware, and nothing on our server runs every minute. We think it comes from sharing processors with other AWS customers. A server with its own processors should avoid it, but we have not tested that.
-- **What breaks first with more load:** the processor. With 100 streams it is about 85% busy, and the added time was 149 and 197 ms at p50 in two runs, and 312 and 909 ms at p95, still with no failures. The slowest steps are the embedding and the cache search.
+In the first seconds of every minute, AWS gave up to 65% of that server's processor time to someone else (`st` in `vmstat`). It happened with no load too, and it stayed after we moved to other hardware of the same type. On the c7i-flex.large it is 0 to 1%. With 100 streams, the t3.small reached 312 and 909 ms at p95.
 
 ## AI usage log
 
@@ -171,3 +184,4 @@ Results on the live server (AWS t3.small, 2 shared CPUs, 2 GB) on 23 December 20
 | 23 Dec 2026 | Claude Code reviewed the new dashboard and fixed what it found: provider health now comes first, models sit side by side, orange only marks problems, and all pages share the same inputs, dropdowns and icons | A test that chaos tests and caller mistakes do not count against a provider, and screenshots of every page in light, dark and phone width |
 | 23 Dec 2026 | Claude Code added the daily database backup | A backup made on the live server was restored into an empty database, and all 16 tables had the same number of rows |
 | 23 Dec 2026 | Claude Code added hiding of names and postal addresses as a team setting | 42 examples in English, Hinglish and Hindi, half of them ordinary text that must stay, and a speed check on very long text. A faster way to read provider streams was measured too and left out, because it made no clear difference |
+| 23 Dec 2026 | Claude Code moved the live link to a faster server after the speed target was missed on the small one | The same load test, six times with 50 streams and once with 100. Every run is in the table above |

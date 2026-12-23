@@ -137,6 +137,10 @@ Real tests showed that a model that thinks first can use up its token limit and 
 - **Percentiles are worked out from raw traces** on each view. This is exact, but it slows down with millions of rows. The next step would be totals saved per minute.
 - **Two access tokens:** the admin one can change things, and the viewer one can only look.
 
+## Backups
+
+- **`deploy/backup.sh` saves the database every day** and keeps the last 7 days. The files are on the same server, so they help after a bad change, but not if the server is lost. For real use they should go to separate storage.
+
 ## Experiments
 
 - **A/B routing only changes which model is tried first.** Fallback, limits and guardrails work as usual. An answer that came from fallback still counts for the group it was meant for, or a model that fails often would look better than it is.

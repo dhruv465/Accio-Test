@@ -52,6 +52,7 @@ class Router:
         self.breakers: defaultdict[str, CircuitBreaker] = defaultdict(CircuitBreaker)
 
     # In the methods below, every provider call is added to `calls`, which ends up in the trace.
+    # A provider that the breaker skips is added too, so that the trace shows why another answered.
 
     async def complete(
         self,
@@ -114,6 +115,10 @@ class Router:
             for retry in range(MAX_RETRIES + 1):
                 if not breaker.allow():
                     log.info("breaker open, skipping %s", model.provider)
+                    if retry == 0:  # otherwise its failed call is already in the list
+                        skip = {"provider": model.provider, "model": model.name, "skipped": True}
+                        reason = f"{model.provider}: skipped, the circuit breaker is open"
+                        calls.append({**skip, "error": reason, "ms": None})
                     break
                 record = {"provider": model.provider, "model": model.name, "error": None}
                 calls.append(record)

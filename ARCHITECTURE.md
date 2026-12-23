@@ -61,6 +61,7 @@ flowchart LR
 
 **Circuit breaker.** Five failures in a row open it, and the provider is skipped for 30 seconds. Then one trial call goes through. If it works, the breaker closes; if not, the 30 seconds start again.
 
+- A skipped provider still appears in the trace, marked as skipped, so the trace says why another one answered. Skips do not count as failed calls.
 - Breaker state lives in the gateway's memory. That avoids a network call per request, but several gateway processes would each learn about an outage separately.
 - Chaos failures use their own breaker, so one team's test cannot cut other teams off from a healthy provider.
 

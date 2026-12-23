@@ -295,7 +295,7 @@ function traceDetail(t) {
       ["Provider", (c) => c.provider],
       ["Model", (c) => c.model],
       ["Time", (c) => ms(c.ms), "num"],
-      ["Result", (c) => state(c.error ? "problem" : "ok", c.error || "ok")],
+      ["Result", (c) => state(c.skipped ? "paused" : c.error ? "problem" : "ok", c.error || "ok")],
     ], t.calls),
   );
 }

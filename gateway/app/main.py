@@ -171,7 +171,7 @@ def trace_headers(trace: Trace) -> dict[str, str]:
         "X-Request-Id": trace.id,
         "X-Tomato-Provider": trace.provider,
         "X-Tomato-Model": trace.model,
-        "X-Tomato-Attempts": str(len(trace.calls)),
+        "X-Tomato-Attempts": str(sum(not c.get("skipped") for c in trace.calls)),
         "Server-Timing": ", ".join(f"{name};dur={ms}" for name, ms in trace.steps.items()),
         "X-Tomato-Cache": {True: "hit", False: "miss", None: "skip"}[trace.cache_hit],
     }

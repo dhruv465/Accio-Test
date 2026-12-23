@@ -52,7 +52,7 @@ async def metrics(request: Request, hours: Annotated[int, Query(ge=1, le=720)] =
 async def read_providers(state, hours: int, spent: dict[str, int]) -> list[dict]:
     """How each provider is doing. The state is right now; the numbers cover the whole period.
 
-    Left out: chaos tests, evals, shadow copies, and mistakes by the caller. None of them say
+    Left out: chaos tests, evals, shadow copies, skipped providers, and mistakes by the caller. None of them say
     anything about the provider's health for real traffic.
     """
     rows = await state.teams.pool.fetch(
@@ -66,6 +66,7 @@ async def read_providers(state, hours: int, spent: dict[str, int]) -> list[dict]
                  AND t.policy NOT IN ('eval', 'shadow')
                  AND t.error_code IS DISTINCT FROM 'invalid_request'
                  AND COALESCE(c->>'error', '') NOT LIKE '%chaos header'
+                 AND c->'skipped' IS NULL
            GROUP BY 1""",
         hours,
     )

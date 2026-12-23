@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 import httpx
 import pytest
@@ -9,6 +10,7 @@ from app.providers import _error_code
 from app.traces import Trace
 
 from . import fake_provider
+from .test_traces import redis, saved  # noqa: F401
 
 BODY = {"model": "auto", "messages": [{"role": "user", "content": "hello"}]}
 
@@ -61,13 +63,21 @@ async def test_timeout_moves_on_without_a_retry(ask, monkeypatch):
     assert called() == ["groq", "gemini"]
 
 
-async def test_open_breaker_skips_the_provider_then_recovers(ask):
+async def test_open_breaker_skips_the_provider_then_recovers(ask, redis):  # noqa: F811
     now = [0.0]
     breaker = app.state.router.breakers["groq"] = CircuitBreaker(clock=lambda: now[0])
     fake_provider.modes["groq"] = "500"
     for _ in range(FAILURE_LIMIT):
         assert (await ask()).status_code == 200
-    assert called().count("groq") == FAILURE_LIMIT  # then it stopped being called
+    calls = called()
+    assert calls.count("groq") == FAILURE_LIMIT  # then it stopped being called
+
+    trace = await saved(redis, (last := await ask()).headers["x-request-id"])
+    assert called() == [*calls, "gemini"]
+    skipped, answered = json.loads(trace["calls"])
+    assert skipped["provider"] == "groq" and skipped["skipped"] and "breaker" in skipped["error"]
+    assert answered["error"] is None
+    assert trace["fell_back"] and last.headers["x-tomato-attempts"] == "1"
 
     fake_provider.modes["groq"] = "ok"
     now[0] = COOLDOWN_SECONDS + 1

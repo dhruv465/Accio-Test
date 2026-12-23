@@ -32,7 +32,6 @@ log = logging.getLogger("gateway.experiments")
 
 CACHE_SECONDS = 10
 MAX_SHADOWS = 20  # copies running at once. More are skipped, so a slow model cannot pile them up.
-COMPARED_CHARACTERS = 400  # the embedding model reads short texts
 
 
 @dataclass(frozen=True)
@@ -142,9 +141,7 @@ class Experiments:
         """1 means the same meaning. None if an answer has no text, such as a tool call."""
         if not a.strip() or not b.strip():
             return None
-        vectors = [await self.embedder.embed(text[:COMPARED_CHARACTERS]) for text in (a, b)]
-        if any(v is None for v in vectors):
-            return None
+        vectors = [await self.embedder.embed(text, cut=True) for text in (a, b)]
         return round(float(np.dot(*vectors)), 3)
 
     async def drain(self) -> None:
@@ -189,7 +186,7 @@ RESULTS = """
            percentile_cont(0.95) WITHIN GROUP (ORDER BY t.latency_ms)
                FILTER (WHERE t.status = 'ok') AS p95_ms,
            (avg(t.cost_inr) FILTER (WHERE t.status = 'ok'))::float8 AS cost_inr,
-           avg(t.similarity) AS similarity,
+           avg(t.similarity) AS similarity, count(t.similarity) AS compared,
            count(f.good) AS ratings, count(*) FILTER (WHERE f.good) AS good
     FROM traces t LEFT JOIN feedback f ON f.trace_id = t.id AND f.team_id = t.team_id
     WHERE t.experiment_id = ANY($1) AND t.cache_hit IS NOT TRUE

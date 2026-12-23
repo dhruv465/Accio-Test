@@ -361,7 +361,7 @@ async function experiments() {
         ["p50", (r) => ms(r.p50_ms), "num"],
         ["p95", (r) => ms(r.p95_ms), "num"],
         ["Cost per answer", (r) => inr(r.cost_inr), "num"],
-        shadow ? ["Similar to A", (r) => (r.similarity === null ? "–" : r.similarity.toFixed(2)), "num"]
+        shadow ? ["Similar to A", (r) => (r.similarity === null ? "–" : `${r.similarity.toFixed(2)} over ${r.compared}`), "num"]
           : ["Rated good", (r) => (r.ratings ? `${share(r.good, r.ratings)} of ${r.ratings}` : "–"), "num"],
       ], e.results),
       e.results.length > 0 && few && note("Fewer than 100 requests on a side, so a small difference may be chance."));

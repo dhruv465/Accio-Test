@@ -72,6 +72,15 @@ async def test_shadow_copies_are_measured_and_never_seen(team, redis, stream):  
     assert copy["provider"] == "gemini" and copy["messages"] == HELLO and not copy["stream"]
 
 
+async def test_long_answers_are_compared_by_their_start(team, redis):  # noqa: F811
+    await team.admin("experiments", SHADOW)
+    long = "- **पनीर टिक्का**: मसालेदार और स्वादिष्ट\n" * 200
+    fake_provider.answers.update({("groq", "hello"): long, ("gemini", "hello"): long})
+    response = await team.ask(messages=HELLO)
+    found = await results(team, redis, response.headers["x-request-id"])
+    assert found["b"]["similarity"] == pytest.approx(1, abs=0.01) and found["b"]["compared"] == 1
+
+
 async def test_a_failing_shadow_does_not_touch_real_traffic(team, redis):  # noqa: F811
     await team.admin("experiments", SHADOW)
     fake_provider.modes["gemini"] = "500"

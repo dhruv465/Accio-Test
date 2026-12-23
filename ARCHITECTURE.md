@@ -139,7 +139,7 @@ Real tests showed that a model that thinks first can use up its token limit and 
 - **A person stays in one group.** The group comes from a hash of the experiment and the `user` field. Without `user`, each request is split on its own.
 - **The two groups never share cached answers,** because the model name is part of the cache key. Cached answers are left out of the results.
 - **A shadow copy cannot hurt real traffic.** It starts after the real answer, at most 20 run at once, and its failures count on a separate circuit breaker. It does use the team's budget and the provider's rate limit.
-- **Shadow answers are compared, not stored.** The gateway keeps only a similarity score for the first 400 characters. A low score means the answers differ, not that one is wrong.
+- **Shadow answers are compared, not stored.** The gateway keeps only a similarity score for the first 128 tokens, about 100 English words. A low score means the answers differ, not that one is wrong.
 - **Requests that name a model take no part,** because the caller has already chosen.
 
 ## MCP server

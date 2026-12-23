@@ -34,10 +34,12 @@ class Embedder:
         # One thread of its own: other requests keep moving while the model runs.
         self.thread = ThreadPoolExecutor(1, thread_name_prefix="embed")
 
-    def _embed(self, text: str) -> np.ndarray | None:
+    def _embed(self, text: str, cut: bool = False) -> np.ndarray | None:
         ids = self.tokenizer.encode(text).ids
         if len(ids) > MAX_TOKENS:
-            return None
+            if not cut:
+                return None
+            ids = [*ids[: MAX_TOKENS - 1], ids[-1]]  # the last one marks the end of the text
         ids = np.array([ids], dtype=np.int64)
         words = self.session.run(
             None,
@@ -50,8 +52,11 @@ class Embedder:
         mean = words.mean(axis=0)
         return mean / np.linalg.norm(mean)
 
-    async def embed(self, text: str) -> np.ndarray | None:
-        """None if the text is too long."""
+    async def embed(self, text: str, cut: bool = False) -> np.ndarray | None:
+        """If the text is too long, use only its start (`cut`) or return None."""
         if len(text) > MAX_TOKENS * 12:  # do not even count the words of a huge text
-            return None
-        return await asyncio.get_running_loop().run_in_executor(self.thread, self._embed, text)
+            if not cut:
+                return None
+            text = text[: MAX_TOKENS * 12]
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(self.thread, self._embed, text, cut)

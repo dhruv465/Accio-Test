@@ -125,11 +125,11 @@ $load down -v   # removes only the load test's own containers and data
 
 Every question is different, so each request goes through the whole path: limits, a cache search that finds nothing, routing and tracing. The `Server-Timing` response header shows how long each step took, and the test adds these up for the slowest requests. "Added time" is the time to the first text, minus the time the fake provider took.
 
-Results on the live server (AWS t3.small, 2 shared CPUs, 2 GB) on 23 December 2026, with 50 streams at once for 40 seconds. The load generator and the fake provider ran on the same server, and used about a third of the processor time.
+Results on the live server (AWS t3.small, 2 shared CPUs, 2 GB) on 23 December 2026, with 50 streams at once for 40 seconds. The load generator and the fake provider ran on the same server, and used about half of one CPU.
 
 | Added before the first text | p50 | p95 | p99 | Failed |
 | --- | --- | --- | --- | --- |
-| First version | 217 ms | 552 ms | 628 ms | 0 of 943 |
+| First version, best run | 217 ms | 552 ms | 628 ms | 0 of 943 |
 | After the speed work, best run | 37 ms | 131 ms | 275 ms | 0 of 1,034 |
 | After the speed work, worst run | 44 ms | 182 ms | 365 ms | 0 of 1,021 |
 

@@ -43,6 +43,8 @@ async def saved(redis, request_id: str) -> asyncpg.Record:
 @pytest.mark.parametrize("stream", [False, True])
 async def test_trace_of_a_good_request(ask, redis, stream):
     response = await ask(stream=stream)
+    steps = [s.split(";")[0] for s in response.headers["server-timing"].split(", ")]
+    assert steps == ["limits", "topics", "provider"]  # the cache is skipped here
     trace = await saved(redis, response.headers["x-request-id"])
     assert (trace["status"], trace["provider"], trace["fell_back"]) == ("ok", "groq", False)
     assert (trace["prompt_tokens"], trace["completion_tokens"]) == (11, 7)

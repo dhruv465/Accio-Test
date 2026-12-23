@@ -110,6 +110,7 @@ async def main() -> None:
                     pass
                 while True:
                     await process_batch(redis, pool, ">", block_ms=WAIT_SECONDS * 1000)
+                    await asyncio.sleep(0.25)  # lets a few gather, so each save has more work
             except (RedisError, OSError, asyncpg.PostgresError, asyncpg.InterfaceError) as exc:
                 log.warning("retrying in 2 seconds: %s", type(exc).__name__)
                 await asyncio.sleep(2)

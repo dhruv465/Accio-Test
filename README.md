@@ -110,7 +110,7 @@ $load build && $load run --rm load
 $load down -v   # removes only the load test's own containers and data
 ```
 
-Every question is different, so each request goes through the whole path: limits, a cache search that finds nothing, routing and tracing. "Added time" is the time to the first text, minus the time the fake provider took.
+Every question is different, so each request goes through the whole path: limits, a cache search that finds nothing, routing and tracing. The `Server-Timing` response header shows how long each step took, and the test adds these up for the slowest requests. "Added time" is the time to the first text, minus the time the fake provider took.
 
 ## AI usage log
 

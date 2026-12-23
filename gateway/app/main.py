@@ -1,6 +1,7 @@
 """The gateway's HTTP API."""
 
 import asyncio
+import gc
 import json
 import logging
 from collections.abc import AsyncIterator
@@ -79,6 +80,10 @@ async def lifespan(app: FastAPI):
         ]
         app.state.mcp = start_mcp(pool)
         async with app.state.mcp.session_manager.run():
+            # Start-up objects live forever. Without this, Python stops everything for about 0.1 s now
+            # and then to check them all for garbage.
+            gc.collect()
+            gc.freeze()
             yield
         try:  # give the last costs and traces a moment to leave
             async with asyncio.timeout(5):
@@ -141,6 +146,7 @@ def trace_headers(trace: Trace) -> dict[str, str]:
         "X-Tomato-Provider": trace.provider,
         "X-Tomato-Model": trace.model,
         "X-Tomato-Attempts": str(len(trace.calls)),
+        "Server-Timing": ", ".join(f"{name};dur={ms}" for name, ms in trace.steps.items()),
         "X-Tomato-Cache": {True: "hit", False: "miss", None: "skip"}[trace.cache_hit],
     }
     if trace.prompt_version:
@@ -228,6 +234,7 @@ async def chat_completions(request: Request):
     handed_over = False
     try:
         hold = await state.limits.admit(team, body, trace.id)
+        trace.step("limits")
         topic = topics.find_word(topics.user_text(body), team.blocked_topics)
         if topic is not None:
             raise topics.blocked(topic)
@@ -236,7 +243,7 @@ async def chat_completions(request: Request):
         # A hidden detail could matter to the answer, and a chaos test must reach the providers.
         skip = redactions or failing or request.headers.get("x-tomato-cache") == "skip"
         if not skip:
-            hit, lookup = await state.cache.find(team, body)
+            hit, lookup = await state.cache.find(team, body, trace.step)
             if hit:
                 trace.cache_hit = True
                 trace.provider, trace.model = hit.provider, hit.model
@@ -247,6 +254,7 @@ async def chat_completions(request: Request):
             trace.cache_hit = False if lookup else None
 
         await ask_about_topics(state, team, body, failing, trace)
+        trace.step("topics")
 
         if validator:
             reply, model = await complete_json(state, body, validator, policy, failing, trace)
@@ -256,6 +264,7 @@ async def chat_completions(request: Request):
 
         if streamed:
             first, rest, model = await state.router.stream(body, policy, failing, trace.calls)
+            trace.step("provider")
             trace.first_token_ms = trace.elapsed_ms()
             trace.served_by(model)
             events = to_sse(first, rest, body, model, trace, hold, team, lookup, state)
@@ -264,6 +273,7 @@ async def chat_completions(request: Request):
             return StreamingResponse(events, media_type="text/event-stream", headers=headers)
 
         reply, model = await state.router.complete(body, policy, failing, trace.calls)
+        trace.step("provider")
         trace.served_by(model)
         trace.add_usage(reply.get("usage"), model, state.settings.inr_per_usd)
         if lookup:

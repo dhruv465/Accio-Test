@@ -14,6 +14,7 @@ import logging
 import re
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import asyncpg
@@ -142,10 +143,13 @@ class SemanticCache:
         self.embedder = embedder
         self.storing: set[asyncio.Task] = set()
 
-    async def find(self, team: Team, body: dict) -> tuple[Hit | None, Lookup | None]:
+    async def find(
+        self, team: Team, body: dict, step: Callable[[str], None]
+    ) -> tuple[Hit | None, Lookup | None]:
         """No Lookup means this request must not use the cache at all."""
         parts = split_question(body, team) if team.cache_ttl_seconds else None
         embedding = await self.embedder.embed(parts[1]) if parts else None
+        step("embedding")
         if embedding is None:
             return None, None
         lookup = Lookup(*parts, embedding)
@@ -172,6 +176,7 @@ class SemanticCache:
         except (asyncpg.PostgresError, OSError) as exc:
             log.warning("cache lookup failed: %s", type(exc).__name__)
             return None, None
+        step("cache_search")
         for row in rows:
             if row["sim"] >= team.cache_threshold and same_meaning(
                 lookup.question, row["question"]

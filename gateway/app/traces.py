@@ -49,12 +49,19 @@ class Trace:
     prompt_version: int | None = None
     calls: list[dict] = field(default_factory=list)
     guard_calls: list[dict] = field(default_factory=list)  # topic checks and JSON repairs
+    steps: dict[str, float] = field(default_factory=dict)  # where the time went, in ms
 
     def __post_init__(self):
-        self._started = time.perf_counter()
+        self._started = self._last_step = time.perf_counter()
 
     def elapsed_ms(self) -> float:
         return round((time.perf_counter() - self._started) * 1000, 2)
+
+    def step(self, name: str) -> None:
+        """Record the time since the last step under this name."""
+        now = time.perf_counter()
+        self.steps[name] = round((now - self._last_step) * 1000, 2)
+        self._last_step = now
 
     def served_by(self, model: Model) -> None:
         self.provider = model.provider

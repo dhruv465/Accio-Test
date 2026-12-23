@@ -40,6 +40,10 @@ async def one_stream(client: httpx.AsyncClient, headers: dict) -> dict:
     url = f"{GATEWAY}/v1/chat/completions"
     try:
         async with client.stream("POST", url, json=body, headers=headers) as response:
+            timing = response.headers.get("server-timing", "")
+            result["steps"] = {
+                name: float(ms) for name, ms in (s.split(";dur=") for s in timing.split(", ") if s)
+            }
             result["cache"] = response.headers.get("x-tomato-cache")
             if response.status_code != 200:
                 result["error"] = f"{response.status_code} {(await response.aread())[:200]}"
@@ -54,6 +58,7 @@ async def one_stream(client: httpx.AsyncClient, headers: dict) -> dict:
                     if len(times) == 2:  # the first piece also says when the request arrived
                         result["before"] = (float(times[0]) - sent) * 1000
                         result["after"] = (now - float(times[1])) * 1000
+                        result["held"] = (float(times[1]) - float(times[0])) * 1000
                         result["added"] = result["before"] + result["after"]
                     elif times:
                         delays.append((now - float(times[0])) * 1000)
@@ -95,6 +100,19 @@ def report(streams: int, seconds: float, results: list[dict]) -> None:
     print(line("  on the way to the provider", [r["before"] for r in good]))
     print(line("  on the way back", [r["after"] for r in good]))
     print(line("added to each later piece", [d for r in good for d in r["delays"]]))
+    slowest = sorted(good, key=lambda r: r["added"])[-max(1, len(good) // 20) :]
+    for name, group in (("all", good), ("the slowest 5%", slowest)):
+        # The fake provider's own 300 ms is taken off its step. "other" is time outside the steps,
+        # such as waiting for the gateway to notice the request.
+        steps = {
+            step: statistics.mean(r["steps"].get(step, 0) for r in group)
+            for step in good[0]["steps"]
+        }
+        added = statistics.mean(r["added"] for r in group)
+        held = statistics.mean(r["held"] for r in group)
+        steps["provider"] = steps.get("provider", 0) - held
+        steps["other"] = added - sum(steps.values())
+        print(f"  average for {name}: " + ", ".join(f"{k} {v:.1f}" for k, v in steps.items()))
     print(f"  cache hits: {sum(r['cache'] == 'hit' for r in good)}")
 
 

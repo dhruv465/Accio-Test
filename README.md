@@ -20,6 +20,8 @@ An OpenAI-compatible LLM gateway for Tomato's product teams. Built for India AI 
 | M8 Refund agent | Built, tested with real and fake providers: looks up mock orders and issues refunds, with every model call going through the gateway and traced |
 | Bonus: MCP server | Built: an AI assistant can ask about spend, speed, failed requests and prompt versions, at `/mcp` |
 | Bonus: Hindi personal details | Built: Hindi digits, and numbers written as words in Hindi, Hinglish or English, such as "nau aath saat" |
+| Bonus: A/B routing | Built: splits a team's traffic between two models and compares error rate, latency, cost and ratings while it runs |
+| Bonus: shadow traffic | Built: copies a share of requests to another model in the background, and reports its speed, cost, failures and how similar its answers are |
 
 ## Run it
 
@@ -65,6 +67,17 @@ curl -H "$A" $T/1/prompts/is-refund/promote -d '{"version": 1}'
 ```
 
 An app then sends `{"prompt": {"name": "is-refund", "variables": {"text": "..."}}}` to `/v1/chat/completions` instead of `messages`, and always gets the live version.
+
+## Compare two models on real traffic
+
+Start an experiment on the dashboard's Experiments page, or through the API:
+
+```sh
+curl localhost:8000/api/admin/teams/1/experiments -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -d '{"kind": "ab", "model_a": "openai/gpt-oss-20b", "model_b": "gemini-3.5-flash-lite", "percent": 30}'
+```
+
+With `"kind": "shadow"` and no `model_a`, callers keep getting the normal answer and model B only gets a copy. Send `user` in a chat request to keep each person on one model. Your app can rate an answer with the team's key: `POST /v1/feedback {"request_id": "<X-Request-Id>", "good": true}`.
 
 ## Refund agent
 
@@ -130,3 +143,4 @@ Every question is different, so each request goes through the whole path: limits
 | 23 Dec 2026 | Claude Code wrote the load test, which showed that the cache search was slow and could match two questions that differ by one word | Timed each step, then fixed both: new tests for swapped words, and the same load test before and after |
 | 23 Dec 2026 | Claude Code added the MCP server and hiding of numbers written as words | Tests with the official MCP client, and Hindi, Hinglish and English examples. A speed check found that very long words froze the email search; fixed, with a test |
 | 23 Dec 2026 | Claude Code cut the gateway's processor use by about 45% after the first load test missed its target | A profile of the gateway under load, the same test before and after each change, and a comparison of the small and full embedding models on 33 question pairs |
+| 23 Dec 2026 | Claude Code added A/B routing and shadow traffic | Tests of the split on 5,000 users, fallback, ratings, a slow and a failing shadow model, and screenshots of the page |

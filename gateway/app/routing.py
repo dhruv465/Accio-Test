@@ -103,7 +103,9 @@ class Router:
             chaos = model.provider in failing
             # Chaos failures are not real, so they get their own breaker. Otherwise one team's
             # test would cut every other team off from a healthy provider.
-            breaker = self.breakers[f"{model.provider}:chaos" if chaos else model.provider]
+            # The same goes for evals and shadow copies, which name the `only` model to use.
+            lane = ":chaos" if chaos else ":background" if only else ""
+            breaker = self.breakers[model.provider + lane]
 
             for retry in range(MAX_RETRIES + 1):
                 if not breaker.allow():

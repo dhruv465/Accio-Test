@@ -26,6 +26,9 @@ from .embeddings import Embedder
 from .errors import GatewayError, bad_request
 from .eval_hooks import router as eval_router
 from .evals import EvalRunner
+from .experiments import Experiments, answer_text
+from .experiments import admin as experiments_router
+from .experiments import public as feedback_router
 from .limits import Hold, Limits, estimate_prompt_tokens
 from .mcp_server import McpEndpoint
 from .mcp_server import start as start_mcp
@@ -74,6 +77,14 @@ async def lifespan(app: FastAPI):
             settings.inr_per_usd,
         )
         await app.state.evals.fail_unfinished()
+        app.state.experiments = Experiments(
+            pool,
+            app.state.router,
+            app.state.limits,
+            app.state.traces,
+            app.state.cache.embedder,
+            settings.inr_per_usd,
+        )
         background = [
             asyncio.create_task(app.state.traces.run()),
             asyncio.create_task(app.state.cache.clean_up()),
@@ -87,6 +98,7 @@ async def lifespan(app: FastAPI):
             yield
         try:  # give the last costs and traces a moment to leave
             async with asyncio.timeout(5):
+                await app.state.experiments.drain()
                 await app.state.limits.drain()
                 await app.state.cache.drain()
                 await app.state.traces.queue.join()
@@ -100,6 +112,8 @@ app = FastAPI(title="Tomato AI Gateway", lifespan=lifespan)
 app.include_router(eval_router)
 app.include_router(admin_router)
 app.include_router(metrics_router)
+app.include_router(experiments_router)
+app.include_router(feedback_router)
 app.router.routes.append(Route("/mcp", McpEndpoint()))
 app.mount("/dashboard", StaticFiles(directory=Path(__file__).parent / "static", html=True))
 
@@ -239,6 +253,7 @@ async def chat_completions(request: Request):
         if topic is not None:
             raise topics.blocked(topic)
 
+        body, shadow = await state.experiments.assign(team, body, trace)
         lookup = None
         # A hidden detail could matter to the answer, and a chaos test must reach the providers.
         skip = redactions or failing or request.headers.get("x-tomato-cache") == "skip"
@@ -260,6 +275,8 @@ async def chat_completions(request: Request):
             reply, model = await complete_json(state, body, validator, policy, failing, trace)
             if lookup:
                 state.cache.store(team, lookup, reply, model.provider, model.name)
+            if shadow:
+                state.experiments.shadow(team, body, shadow, trace, answer_text(reply))
             return send_whole(reply, body, trace)
 
         if streamed:
@@ -267,7 +284,7 @@ async def chat_completions(request: Request):
             trace.step("provider")
             trace.first_token_ms = trace.elapsed_ms()
             trace.served_by(model)
-            events = to_sse(first, rest, body, model, trace, hold, team, lookup, state)
+            events = to_sse(first, rest, body, model, trace, hold, team, lookup, shadow, state)
             handed_over = True  # to_sse finishes the trace when the stream ends
             headers = {**trace_headers(trace), "Cache-Control": "no-cache"}
             return StreamingResponse(events, media_type="text/event-stream", headers=headers)
@@ -278,6 +295,8 @@ async def chat_completions(request: Request):
         trace.add_usage(reply.get("usage"), model, state.settings.inr_per_usd)
         if lookup:
             state.cache.store(team, lookup, reply, model.provider, model.name)
+        if shadow:
+            state.experiments.shadow(team, body, shadow, trace, answer_text(reply))
         return send_whole(reply, body, trace)
     except GatewayError as exc:
         trace.status = "error"
@@ -307,6 +326,7 @@ async def to_sse(
     hold: Hold,
     team: Team,
     lookup: Lookup | None,
+    shadow: str | None,
     state,
 ) -> AsyncIterator[str | bytes]:
     show_usage = wants_usage(body)
@@ -332,6 +352,8 @@ async def to_sse(
         if lookup:
             choice = {"message": {"content": text}, "finish_reason": finish_reason}
             state.cache.store(team, lookup, {"choices": [choice]}, model.provider, model.name)
+        if shadow:
+            state.experiments.shadow(team, body, shadow, trace, text)
         yield "data: [DONE]\n\n"
     except ProviderError as exc:
         # The client already has part of the reply, so switching provider would garble it.

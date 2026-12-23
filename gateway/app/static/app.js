@@ -321,6 +321,54 @@ async function prompts() {
   return [h("div", { className: "row" }, picker), evalCard, ...cards, editor];
 }
 
+// ---- Experiments ----
+
+async function experiments() {
+  const picker = await teamPicker();
+  if (teamId === null) return [card("Experiments", note("Create a team first."))];
+  const base = `teams/${teamId}/experiments`;
+  const { experiments } = await api(base);
+  const running = experiments.some((e) => !e.ended_at);
+
+  const models = me.models.map((m) => [m, m]);
+  const [kindLabel, kind] = select("Kind", [["ab", "A/B: split real answers"], ["shadow", "Shadow: copy in the background"]], "ab", (v) => (aLabel.hidden = v === "shadow"));
+  const [aLabel, a] = select("Model A", models, me.models[0]);
+  const [bLabel, b] = select("Model B", models, me.models[1] ?? me.models[0]);
+  const percent = h("input", { type: "number", min: 1, max: 100, value: 50 });
+  const start = card("New experiment",
+    note("A/B gives some callers model B and the rest model A. Shadow sends everyone the normal answer, and only measures model B. The team pays for both. Requests that name a model do not take part."),
+    running ? note("Stop the running experiment to start another.") : h("div", { className: "row" }, kindLabel, aLabel, bLabel, h("label", {}, "Percent to model B", percent),
+      action("Start", async () => {
+        await api(base, { kind: kind.value, model_a: a.value, model_b: b.value, percent: Number(percent.value) });
+        show();
+      })));
+
+  const cards = experiments.map((e) => {
+    const shadow = e.kind === "shadow";
+    const few = e.results.length < 2 || e.results.some((r) => r.requests < 100);
+    return card(shadow ? `Shadow: ${e.model_b}` : `A/B: ${e.model_a} or ${e.model_b}`,
+      h("p", {}, h("span", { className: `state${e.ended_at ? " wait" : ""}` }, e.ended_at ? `ended ${when(e.ended_at)}` : "running"),
+        ` · started ${when(e.created_at)} · ${e.percent}% ${shadow ? "copied to" : "sent to"} model B `,
+        !e.ended_at && action("Stop", async () => {
+          await api(`${base}/${e.id}/stop`, {});
+          show();
+        })),
+      e.results.length === 0 ? note("No requests yet.") : table([
+        ["Variant", (r) => (r.variant === "b" ? `B: ${e.model_b}` : shadow ? "A: normal routing" : `A: ${e.model_a}`)],
+        ["Requests", (r) => r.requests.toLocaleString(), "num"],
+        ["Error rate", (r) => share(r.failed, r.requests - r.refused), "num"],
+        ["Switched provider", (r) => r.fell_back, "num"],
+        ["p50", (r) => ms(r.p50_ms), "num"],
+        ["p95", (r) => ms(r.p95_ms), "num"],
+        ["Cost per answer", (r) => inr(r.cost_inr), "num"],
+        shadow ? ["Similar to A", (r) => (r.similarity === null ? "–" : r.similarity.toFixed(2)), "num"]
+          : ["Rated good", (r) => (r.ratings ? `${share(r.good, r.ratings)} of ${r.ratings}` : "–"), "num"],
+      ], e.results),
+      e.results.length > 0 && few && note("Fewer than 100 requests on a side, so a small difference may be chance."));
+  });
+  return [h("div", { className: "row" }, picker), start, ...cards];
+}
+
 // ---- Teams ----
 
 async function teams() {
@@ -422,7 +470,7 @@ async function agent() {
 
 // ---- Pages and sign-in ----
 
-const PAGES = { Overview: overview, Requests: requests, Prompts: prompts, Teams: teams, "Refund agent": agent };
+const PAGES = { Overview: overview, Requests: requests, Prompts: prompts, Experiments: experiments, Teams: teams, "Refund agent": agent };
 let latest = 0;
 
 async function show() {

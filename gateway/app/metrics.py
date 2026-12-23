@@ -17,16 +17,16 @@ REFUSED = [
     "blocked_topic",
     "invalid_request",
 ]
-# Eval calls count as spend, but would distort the speed that real callers see.
+# Eval and shadow calls count as spend, but would distort the speed that real callers see.
 SUMMARY = """
     count(t.id) AS requests,
     count(t.id) FILTER (WHERE t.error_code = ANY($1)) AS refused,
     count(t.id) FILTER (WHERE t.status IN ('error', 'interrupted')
                         AND t.error_code <> ALL($1)) AS failed,
     percentile_cont(0.5) WITHIN GROUP (ORDER BY t.latency_ms)
-        FILTER (WHERE t.status = 'ok' AND t.policy <> 'eval') AS p50_ms,
+        FILTER (WHERE t.status = 'ok' AND t.policy NOT IN ('eval', 'shadow')) AS p50_ms,
     percentile_cont(0.95) WITHIN GROUP (ORDER BY t.latency_ms)
-        FILTER (WHERE t.status = 'ok' AND t.policy <> 'eval') AS p95_ms,
+        FILTER (WHERE t.status = 'ok' AND t.policy NOT IN ('eval', 'shadow')) AS p95_ms,
     COALESCE(sum(t.cost_inr), 0)::float8 AS cost_inr,
     COALESCE(sum(t.prompt_tokens + t.completion_tokens), 0) AS tokens
 """

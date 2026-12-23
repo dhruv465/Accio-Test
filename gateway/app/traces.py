@@ -47,6 +47,9 @@ class Trace:
     redactions: dict[str, int] = field(default_factory=dict)
     prompt_name: str | None = None
     prompt_version: int | None = None
+    experiment_id: int | None = None
+    variant: str | None = None  # "a" or "b"
+    similarity: float | None = None  # a shadow answer, compared with the real one
     calls: list[dict] = field(default_factory=list)
     guard_calls: list[dict] = field(default_factory=list)  # topic checks and JSON repairs
     steps: dict[str, float] = field(default_factory=dict)  # where the time went, in ms

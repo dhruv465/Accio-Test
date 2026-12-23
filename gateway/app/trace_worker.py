@@ -44,6 +44,9 @@ COLUMNS = [
     "redactions",
     "prompt_name",
     "prompt_version",
+    "experiment_id",
+    "variant",
+    "similarity",
 ]
 INSERT = (
     f"INSERT INTO traces ({', '.join(COLUMNS)}) "
@@ -63,7 +66,8 @@ def to_row(data: str) -> tuple:
     trace["created_at"] = datetime.fromisoformat(trace["created_at"])
     trace["calls"] = json.dumps(trace["calls"])
     trace["redactions"] = json.dumps(trace["redactions"])
-    return tuple(trace[column] for column in COLUMNS)
+    # A trace queued before an update may lack the newest columns.
+    return tuple(trace.get(column) for column in COLUMNS)
 
 
 async def create_group(redis: Redis) -> None:

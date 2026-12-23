@@ -35,6 +35,7 @@ flowchart LR
 - `api_keys`: belongs to a team. Holds a SHA-256 hash and a short prefix, never the key itself.
 - `prompts`, `prompt_versions`, `datasets`, `eval_runs`, `eval_results`: the prompt library and its test results, each owned by a team.
 - `orders`, `refunds`, `agent_sessions`: mock data and conversations of the refund agent. Personal details are hidden before a conversation is stored.
+- `experiments` and `feedback`: running and past comparisons, and which answers a team's app rated as good.
 - `cache_entries`: a question, its vector and the answer, for one team. Expired rows are deleted every 5 minutes.
 - `traces`: one row per request, with provider, tokens, rupee cost, latency and every provider call. It never holds prompt or reply text.
 
@@ -131,6 +132,15 @@ Real tests showed that a model that thinks first can use up its token limit and 
 - **Refusals are not errors.** A request stopped by a limit or a blocked topic is counted apart, because the gateway did its job. The error rate is failed requests divided by the rest.
 - **Percentiles are worked out from raw traces** on each view. This is exact, but it slows down with millions of rows. The next step would be totals saved per minute.
 - **Two access tokens:** the admin one can change things, and the viewer one can only look.
+
+## Experiments
+
+- **A/B routing only changes which model is tried first.** Fallback, limits and guardrails work as usual. An answer that came from fallback still counts for the group it was meant for, or a model that fails often would look better than it is.
+- **A person stays in one group.** The group comes from a hash of the experiment and the `user` field. Without `user`, each request is split on its own.
+- **The two groups never share cached answers,** because the model name is part of the cache key. Cached answers are left out of the results.
+- **A shadow copy cannot hurt real traffic.** It starts after the real answer, at most 20 run at once, and its failures count on a separate circuit breaker. It does use the team's budget and the provider's rate limit.
+- **Shadow answers are compared, not stored.** The gateway keeps only a similarity score for the first 400 characters. A low score means the answers differ, not that one is wrong.
+- **Requests that name a model take no part,** because the caller has already chosen.
 
 ## MCP server
 

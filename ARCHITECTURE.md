@@ -34,6 +34,7 @@ flowchart LR
 - `teams`: name, routing policy, requests per minute, rupee and token budgets, cache threshold and expiry, blocked topics.
 - `api_keys`: belongs to a team. Holds a SHA-256 hash and a short prefix, never the key itself.
 - `prompts`, `prompt_versions`, `datasets`, `eval_runs`, `eval_results`: the prompt library and its test results, each owned by a team.
+- `orders`, `refunds`, `agent_sessions`: mock data and conversations of the refund agent. Personal details are hidden before a conversation is stored.
 - `cache_entries`: a question, its vector and the answer, for one team. Expired rows are deleted every 5 minutes.
 - `traces`: one row per request, with provider, tokens, rupee cost, latency and every provider call. It never holds prompt or reply text.
 
@@ -102,6 +103,14 @@ flowchart LR
 - **Grading is plain code**: exact match, contains, or equal JSON. It is cheap and repeatable, but cannot judge tone or free text.
 - **Eval calls use the team's budget** and appear in its traces with the policy `eval`.
 - **A run lives in the gateway process.** A restart stops it, and it is then marked as failed.
+
+## Refund agent
+
+- **It is an ordinary client of the gateway**, in its own process with its own team, key and budget. Its model calls get routing, limits, guardrails and traces like any other.
+- **The model chooses, the code decides.** The refund rules are in `issue_refund`, so no wording in a chat can get around them.
+- **One refund per order** is enforced by the database key, even if the model asks twice at once.
+- **Refunds belong to a conversation**, so each visitor starts with fresh mock orders. A real system would tie orders to a signed-in customer.
+- **At most 6 model calls per message**, so a confused model cannot loop and spend money.
 
 ## Tracing trade-offs
 

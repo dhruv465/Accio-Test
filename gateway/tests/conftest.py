@@ -77,6 +77,7 @@ def reset(monkeypatch):
     fake_provider.modes.clear()
     fake_provider.fail_once.clear()
     fake_provider.replies.clear()
+    fake_provider.scripted.clear()
     fake_provider.answers.clear()
     from app.main import app
 

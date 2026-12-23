@@ -15,7 +15,7 @@ An OpenAI-compatible LLM gateway for Tomato's product teams. Built for India AI 
 | M5 Guardrails | Built, tested against fake providers: phone, email, Aadhaar and PAN hidden before the provider and the traces, blocked topics per team, JSON schema check with one repair try |
 | M6 Prompt registry and evals | Built, tested against fake providers: versions with variables, datasets with three graders, versions compared across models on accuracy, latency and cost, promote or roll back with one call. No screen for it yet |
 | M7 Observability | Partly built: every request is traced through a queue into Postgres. No dashboard yet |
-| M8 Refund agent | Not started |
+| M8 Refund agent | Built, tested against fake providers: looks up mock orders and issues refunds, with every model call going through the gateway and traced |
 
 ## Run it
 
@@ -62,6 +62,16 @@ curl -H "$A" $T/1/prompts/is-refund/promote -d '{"version": 1}'
 
 An app then sends `{"prompt": {"name": "is-refund", "variables": {"text": "..."}}}` to `/v1/chat/completions` instead of `messages`, and always gets the live version.
 
+## Refund agent
+
+It answers on port 8001, or under `/api/agent` on the live link. `GET /api/agent/orders` lists the mock orders.
+
+```sh
+curl localhost:8001/api/agent/refund -d '{"message": "My biryani came cold. Order ORD-1001"}'
+```
+
+The answer shows each tool call and the trace id of each model call. Send its `session_id` back to continue the conversation.
+
 ## Run the tests
 
 The tests need two local services:
@@ -87,3 +97,4 @@ uv run pytest
 | 23 Dec 2026 | Claude Code added the guardrails | Automated tests with order IDs that look like phone numbers, paraphrased topics, and bad JSON in plain and streamed replies |
 | 23 Dec 2026 | Claude Code added the semantic cache | Measured similarity on 19 question pairs. Opposite questions scored up to 0.99, so it added word checks, tested on 10 such pairs |
 | 23 Dec 2026 | Claude Code added the prompt registry and evals | Automated tests with two versions on two models, a failing model, ten saves at once, and promote and rollback |
+| 23 Dec 2026 | Claude Code added the refund agent | Automated tests where the model asks for refunds the rules do not allow, repeats a refund, sends broken tool calls and never stops |

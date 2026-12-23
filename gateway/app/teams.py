@@ -84,7 +84,6 @@ class TeamStore:
 
     async def create(self, **settings) -> tuple[int, str]:
         """Create a team with one key. The key is returned once and never stored."""
-        api_key = "tmt_" + secrets.token_urlsafe(32)
         # The column names come from our own code, never from a caller.
         columns = ", ".join(settings)
         values = ", ".join(f"${i}" for i in range(1, len(settings) + 1))
@@ -96,10 +95,15 @@ class TeamStore:
                     for name, v in settings.items()
                 ],
             )
-            await conn.execute(
-                "INSERT INTO api_keys (team_id, key_hash, key_prefix) VALUES ($1, $2, $3)",
-                team_id,
-                hash_key(api_key),
-                api_key[:8],
-            )
+            api_key = await self.add_key(team_id, conn)
         return team_id, api_key
+
+    async def add_key(self, team_id: int, conn: asyncpg.Connection | None = None) -> str:
+        api_key = "tmt_" + secrets.token_urlsafe(32)
+        await (conn or self.pool).execute(
+            "INSERT INTO api_keys (team_id, key_hash, key_prefix) VALUES ($1, $2, $3)",
+            team_id,
+            hash_key(api_key),
+            api_key[:8],
+        )
+        return api_key

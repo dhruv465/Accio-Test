@@ -9,6 +9,9 @@ flowchart LR
   G -->|check key| P[(Postgres)]
   G -->|first choice| A[Provider 1]
   G -.->|if it fails| B[Provider 2 or 3]
+  G -.->|trace, after the reply| R[(Redis stream)]
+  R --> W[Trace worker]
+  W --> P
 ```
 
 ## A request, step by step
@@ -18,11 +21,14 @@ flowchart LR
 3. `routing.py` orders the models. A known model name goes first; otherwise the team's policy decides.
 4. `providers.py` calls the provider. On failure, the router retries once or tries the next model.
 5. The reply goes back in OpenAI format, as JSON or as a stream.
+6. `traces.py` puts a trace in an in-memory queue. The request is finished here.
+7. In the background, traces move to a Redis stream. `trace_worker.py` saves them to Postgres in batches.
 
 ## Data model
 
 - `teams`: name, routing policy, requests per minute, rupee budget, blocked topics.
 - `api_keys`: belongs to a team. Holds a SHA-256 hash and a short prefix, never the key itself.
+- `traces`: one row per request, with provider, tokens, rupee cost, latency and every provider call. It never holds prompt or reply text.
 
 ## Decisions and trade-offs
 
@@ -49,7 +55,14 @@ flowchart LR
 - Breaker state lives in the gateway's memory. That avoids a network call per request, but several gateway processes would each learn about an outage separately.
 - Chaos failures use their own breaker, so one team's test cannot cut other teams off from a healthy provider.
 
+## Tracing trade-offs
+
+- **A request never waits for tracing.** If the queue is full or Redis is down, the trace is dropped and counted in `/healthz`.
+- **A saved trace is not repeated.** The worker acknowledges a trace only after saving it. After a crash it reads the trace again, and the trace ID stops a second copy.
+- **Traces can still be lost** if the gateway is killed before its in-memory queue reaches Redis.
+- **Cost uses the provider's token counts**, our price table and a fixed exchange rate, all set in `config/models.json`.
+
 ## Known limits
 
 - `speed_rank` and `quality_rank` in `config/models.json` are starting guesses, not measurements.
-- Prices in that file are set by hand and must be checked against each provider's page.
+- Prices in that file are set by hand and must be checked against each provider's page. The exchange rate is the [Federal Reserve figure](https://fred.stlouisfed.org/graph/?id=DEXINUS) for 11 December 2026.

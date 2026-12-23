@@ -3,9 +3,9 @@
 import asyncio
 import logging
 import random
+import time
 from collections import defaultdict
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass
 from typing import TypeVar
 
 from .breaker import CircuitBreaker
@@ -28,12 +28,6 @@ POLICIES = {
 }
 
 
-@dataclass
-class Routed:
-    model: Model
-    attempts: int  # provider calls made, retries included. 1 means the first call worked
-
-
 def plan_route(models: list[Model], requested: str, policy: str) -> list[Model]:
     """The requested model first if we know it, then the rest in the team's policy order."""
     ordered = sorted(models, key=POLICIES[policy])
@@ -53,16 +47,20 @@ class Router:
         self.models = models
         self.breakers: defaultdict[str, CircuitBreaker] = defaultdict(CircuitBreaker)
 
-    async def complete(self, request: dict, policy: str, failing: set[str]) -> tuple[dict, Routed]:
+    # In the methods below, every provider call is added to `calls`, which ends up in the trace.
+
+    async def complete(
+        self, request: dict, policy: str, failing: set[str], calls: list[dict]
+    ) -> tuple[dict, Model]:
         async def call(model: Model) -> dict:
             return await self.providers[model.provider].complete(request, model.name)
 
-        reply, routed, _ = await self._first_success(request, policy, failing, call)
-        return reply, routed
+        reply, model, _ = await self._first_success(request, policy, failing, calls, call)
+        return reply, model
 
     async def stream(
-        self, request: dict, policy: str, failing: set[str]
-    ) -> tuple[dict, AsyncIterator[dict], Routed]:
+        self, request: dict, policy: str, failing: set[str], calls: list[dict]
+    ) -> tuple[dict, AsyncIterator[dict], Model]:
         """Return the first chunk, the rest of the stream, and who served it.
 
         We can only switch provider before the client has seen anything. So we wait for the
@@ -76,13 +74,19 @@ class Router:
             except StopAsyncIteration:
                 raise ProviderError(f"{model.provider}: empty stream") from None
 
-        (first, chunks), routed, breaker = await self._first_success(request, policy, failing, call)
-        return first, _report_break(chunks, breaker), routed
+        (first, chunks), model, breaker = await self._first_success(
+            request, policy, failing, calls, call
+        )
+        return first, _report_break(chunks, breaker), model
 
     async def _first_success(
-        self, request: dict, policy: str, failing: set[str], call: Callable[[Model], Awaitable[T]]
-    ) -> tuple[T, Routed, CircuitBreaker]:
-        attempts = 0
+        self,
+        request: dict,
+        policy: str,
+        failing: set[str],
+        calls: list[dict],
+        call: Callable[[Model], Awaitable[T]],
+    ) -> tuple[T, Model, CircuitBreaker]:
         for model in plan_route(self.models, request["model"], policy):
             chaos = model.provider in failing
             # Chaos failures are not real, so they get their own breaker. Otherwise one team's
@@ -93,23 +97,28 @@ class Router:
                 if not breaker.allow():
                     log.info("breaker open, skipping %s", model.provider)
                     break
-                attempts += 1
+                record = {"provider": model.provider, "model": model.name, "error": None}
+                calls.append(record)
+                started = time.perf_counter()
                 try:
                     if chaos:
                         raise ProviderError(f"{model.provider}: chaos header", retryable=True)
                     result = await call(model)
                     breaker.success()
-                    return result, Routed(model, attempts), breaker
+                    return result, model, breaker
                 except ProviderError as exc:
                     # Log the error only. Prompts must never reach the logs.
                     log.warning("provider attempt failed: %s", exc)
+                    record["error"] = str(exc)
                     if exc.caller_fault:
                         raise bad_request("The provider rejected this request as invalid.") from exc
                     breaker.failure()
                     delay = retry_delay(exc, retry)
                     if delay is None:
                         break
-                    await asyncio.sleep(delay)
+                finally:
+                    record["ms"] = round((time.perf_counter() - started) * 1000, 2)
+                await asyncio.sleep(delay)
         raise all_providers_failed()
 
 

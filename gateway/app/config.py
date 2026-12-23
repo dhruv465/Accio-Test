@@ -27,6 +27,8 @@ class Model:
 @dataclass(frozen=True)
 class Settings:
     database_url: str
+    redis_url: str
+    inr_per_usd: float
     eval_hooks_enabled: bool
     providers: dict[str, ProviderConfig]
     models: list[Model]
@@ -47,6 +49,8 @@ def load_settings() -> Settings:
     models = [Model(**item) for item in catalogue["models"] if item["provider"] in providers]
     return Settings(
         database_url=os.environ["DATABASE_URL"],
+        redis_url=os.environ["REDIS_URL"],
+        inr_per_usd=catalogue["inr_per_usd"],
         eval_hooks_enabled=os.environ.get("EVAL_HOOKS_ENABLED", "false").lower() == "true",
         providers=providers,
         models=models,

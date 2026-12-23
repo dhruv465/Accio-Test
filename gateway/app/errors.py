@@ -5,6 +5,7 @@ class GatewayError(Exception):
     def __init__(self, status: int, message: str, type_: str, code: str):
         super().__init__(message)
         self.status = status
+        self.headers: dict[str, str] = {}
         self.body = {"error": {"message": message, "type": type_, "param": None, "code": code}}
 
 

@@ -1,6 +1,7 @@
 x-gateway: &gateway
   build: {context: ., dockerfile: gateway/Dockerfile}
   environment: &gateway-env
+    REDIS_URL: redis://redis:6379/0
     DATABASE_URL: postgresql://tomato:${POSTGRES_PASSWORD:?set it in .env}@postgres:5432/tomato
     GEMINI_API_KEY: ${GEMINI_API_KEY:-}
     OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -20,10 +21,25 @@ services:
     command: python -m app.migrate
     depends_on: {postgres: {condition: service_healthy}}
 
+  redis:
+    image: redis:7
+    command: redis-server --appendonly yes
+    volumes: [redis:/data]
+    healthcheck: {test: ["CMD", "redis-cli", "ping"], interval: 3s, retries: 20}
+    restart: unless-stopped
+
   gateway:
     <<: *gateway
     ports: ["127.0.0.1:8000:8000"]
-    depends_on: {migrate: {condition: service_completed_successfully}}
+    depends_on: &after-setup
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    restart: unless-stopped
+
+  trace-worker:
+    <<: *gateway
+    command: python -m app.trace_worker
+    depends_on: *after-setup
     restart: unless-stopped
 
   # HTTPS for the live link. Start with: docker compose --profile live up -d
@@ -36,4 +52,4 @@ services:
     depends_on: [gateway]
     restart: unless-stopped
 
-volumes: {pgdata: {}, caddy: {}}
+volumes: {pgdata: {}, redis: {}, caddy: {}}

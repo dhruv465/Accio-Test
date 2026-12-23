@@ -9,6 +9,7 @@ import asyncpg
 import httpx
 import pytest
 import uvicorn
+from redis.asyncio import Redis
 
 from app.migrate import migrate
 
@@ -19,6 +20,7 @@ ADMIN_URL = os.environ.get(
     "TEST_ADMIN_DATABASE_URL", "postgresql://postgres@127.0.0.1:5432/postgres"
 )
 TEST_DB = "tomato_test"
+REDIS_URL = os.environ.get("TEST_REDIS_URL", "redis://127.0.0.1:6379/15")
 
 
 async def serve(app) -> tuple[uvicorn.Server, asyncio.Task, str]:
@@ -43,9 +45,13 @@ async def gateway_url():
     database_url = ADMIN_URL.rsplit("/", 1)[0] + f"/{TEST_DB}"
     await migrate(database_url, ROOT / "db/migrations")
 
+    async with Redis.from_url(REDIS_URL) as redis:
+        await redis.flushdb()
+
     fake, fake_task, fake_url = await serve(fake_provider.app)
     os.environ.update(
         DATABASE_URL=database_url,
+        REDIS_URL=REDIS_URL,
         MODELS_CONFIG=str(ROOT / "config/models.json"),
         EVAL_HOOKS_ENABLED="true",
     )

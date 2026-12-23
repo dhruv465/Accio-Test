@@ -42,7 +42,7 @@ async def chat(provider: str, request: Request):
         choice = {"index": 0, "message": message, "finish_reason": reason}
         return {**base, "object": "chat.completion", "choices": [choice], "usage": USAGE}
 
-    def events():
+    async def events():
         def chunk(delta, finish=None):
             choice = {"index": 0, "delta": delta, "finish_reason": finish}
             data = {**base, "object": "chat.completion.chunk", "choices": [choice]}
@@ -60,6 +60,8 @@ async def chat(provider: str, request: Request):
             yield chunk({"role": "assistant", "content": "hi "})
             if mode == "break-midway":
                 return
+            if mode == "slow-stream":
+                await asyncio.sleep(0.5)
             yield chunk({"content": f"from {provider}"})
         yield chunk({}, "tool_calls" if use_tool else "stop")
         usage = {**base, "object": "chat.completion.chunk", "choices": [], "usage": USAGE}

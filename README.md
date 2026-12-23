@@ -12,7 +12,7 @@ An OpenAI-compatible LLM gateway for Tomato's product teams. Built for India AI 
 | M4 Semantic cache | Not started |
 | M5 Guardrails | Not started. Blocked topics are stored per team |
 | M6 Prompt registry and evals | Not started |
-| M7 Observability | Not started |
+| M7 Observability | Partly built: every request is traced through a queue into Postgres. No dashboard yet |
 | M8 Refund agent | Not started |
 
 ## Run it
@@ -44,7 +44,10 @@ Add `-H "X-Tomato-Chaos: fail-provider=gemini"` to see fallback. The `X-Tomato-P
 
 ## Run the tests
 
-The tests need a Postgres where `postgres` can create databases. Set `TEST_ADMIN_DATABASE_URL` if yours is not at `127.0.0.1:5432`.
+The tests need two local services:
+
+- Postgres, where the `postgres` user can create databases. Set `TEST_ADMIN_DATABASE_URL` if yours is not at `127.0.0.1:5432`.
+- Redis. The tests clear database 15 on `127.0.0.1:6379`; set `TEST_REDIS_URL` to use another.
 
 ```sh
 cd gateway && uv sync && uv run pytest
@@ -56,3 +59,4 @@ cd gateway && uv sync && uv run pytest
 | --- | --- | --- |
 | 22 Dec 2026 | Claude Code wrote the build plan and the first version of the gateway, schema, Docker setup, tests and docs | Automated tests with the official OpenAI SDK, and a run of the full Docker stack with fake providers |
 | 22 Dec 2026 | Claude Code added retries, backoff and the circuit breaker | Automated tests for each failure type, breaker recovery and 40 parallel chaos requests |
+| 23 Dec 2026 | Claude Code added the trace queue, the trace worker and the traces table | Automated tests, including a worker crash, Redis being down and a client leaving mid-stream |

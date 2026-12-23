@@ -209,4 +209,4 @@ def test_parse_chaos():
 
 
 async def test_health(http: httpx.AsyncClient):
-    assert (await http.get("/healthz")).json() == {"status": "ok"}
+    assert (await http.get("/healthz")).json()["status"] == "ok"

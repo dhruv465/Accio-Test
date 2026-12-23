@@ -1,4 +1,5 @@
 {
+  "inr_per_usd": 92.33,
   "providers": {
     "gemini": {
       "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",

@@ -2,7 +2,7 @@
 name = "tomato-gateway"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["fastapi", "uvicorn[standard]", "httpx", "asyncpg"]
+dependencies = ["fastapi", "uvicorn[standard]", "httpx", "asyncpg", "redis"]
 
 [dependency-groups]
 dev = ["pytest", "pytest-asyncio", "ruff", "openai"]

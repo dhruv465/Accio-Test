@@ -166,8 +166,13 @@ for version in (2, 1):
     live = headers["X-Tomato-Prompt-Version"]
     check(f"M6 callers get version {version} once it is live", live == str(version), reply)
 
-# M7
-status, headers, _ = chat(key, headers={**SKIP, "X-Tomato-Chaos": f"fail-provider={providers[0]}"})
+mine = next(k for k in call(f"{team}/keys", token=VIEWER)[2]["keys"] if not k["revoked_at"])
+status, _, _ = call(f"{team}/keys/{mine['id']}/revoke", {}, VIEWER)
+check("G1 a revoked key stops at once", status == 200 and chat(play)[0] == 401)
+
+# M7. The provider that normally answers has to fail, or there is nothing to fall back from.
+first = chat(key, headers=SKIP)[1]["X-Tomato-Provider"]
+status, headers, _ = chat(key, headers={**SKIP, "X-Tomato-Chaos": f"fail-provider={first}"})
 trace = {}
 for _ in range(20):
     rows = call(f"/api/admin/traces?find={headers['X-Request-Id']}", token=VIEWER)[2]["traces"]

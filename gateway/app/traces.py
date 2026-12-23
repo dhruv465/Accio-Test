@@ -44,7 +44,9 @@ class Trace:
     first_token_ms: float | None = None
     fell_back: bool = False
     cache_hit: bool = False
+    redactions: dict[str, int] = field(default_factory=dict)
     calls: list[dict] = field(default_factory=list)
+    guard_calls: list[dict] = field(default_factory=list)  # topic checks and JSON repairs
 
     def __post_init__(self):
         self._started = time.perf_counter()
@@ -60,17 +62,17 @@ class Trace:
     def add_usage(self, usage: dict | None, model: Model, inr_per_usd: float) -> None:
         if not usage:
             return
-        self.prompt_tokens = usage.get("prompt_tokens") or 0
+        # Adds up, because topic checks and JSON repairs are extra calls in the same request.
+        prompt = usage.get("prompt_tokens") or 0
         # Some providers count hidden reasoning only in the total. It is billed as output.
         total = usage.get("total_tokens") or 0
-        self.completion_tokens = max(
-            usage.get("completion_tokens") or 0, total - self.prompt_tokens
-        )
+        completion = max(usage.get("completion_tokens") or 0, total - prompt)
         usd = (
-            self.prompt_tokens * model.input_usd_per_million
-            + self.completion_tokens * model.output_usd_per_million
+            prompt * model.input_usd_per_million + completion * model.output_usd_per_million
         ) / 1_000_000
-        self.cost_inr = round(usd * inr_per_usd, 8)
+        self.prompt_tokens = (self.prompt_tokens or 0) + prompt
+        self.completion_tokens = (self.completion_tokens or 0) + completion
+        self.cost_inr = round((self.cost_inr or 0) + usd * inr_per_usd, 8)
 
 
 class TraceQueue:
@@ -82,6 +84,7 @@ class TraceQueue:
     def finish(self, trace: Trace) -> None:
         """Called at the end of a request. Never waits: if the queue is full, drop and count."""
         trace.latency_ms = trace.elapsed_ms()
+        trace.calls = trace.calls + trace.guard_calls
         try:
             self.queue.put_nowait(trace)
         except asyncio.QueueFull:

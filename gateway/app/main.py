@@ -12,13 +12,15 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from redis.asyncio import Redis
 
+from . import json_output, topics
 from .config import Model, load_settings
 from .errors import GatewayError, bad_request
 from .eval_hooks import router as eval_router
 from .limits import Hold, Limits, estimate_prompt_tokens
+from .pii import redact_request
 from .providers import Provider, ProviderError
 from .routing import Router, parse_chaos
-from .teams import TeamStore
+from .teams import Team, TeamStore
 from .traces import Trace, TraceQueue
 
 logging.basicConfig(level=logging.INFO)
@@ -75,7 +77,7 @@ async def read_chat_request(request: Request) -> dict:
     """Check only what the gateway relies on. Everything else passes through to the provider."""
     try:
         body = json.loads(await request.body())
-    except ValueError:
+    except (ValueError, RecursionError):
         raise bad_request("The body must be valid JSON.") from None
     if not isinstance(body, dict):
         raise bad_request("The body must be a JSON object.")
@@ -91,12 +93,62 @@ async def read_chat_request(request: Request) -> dict:
 
 
 def trace_headers(trace: Trace) -> dict[str, str]:
-    return {
+    headers = {
         "X-Request-Id": trace.id,
         "X-Tomato-Provider": trace.provider,
         "X-Tomato-Model": trace.model,
         "X-Tomato-Attempts": str(len(trace.calls)),
     }
+    if trace.redactions:
+        headers["X-Tomato-Redacted"] = ",".join(sorted(trace.redactions))
+    return headers
+
+
+async def guard_call(
+    state, purpose: str, body: dict, policy: str, failing: set[str], trace: Trace
+) -> dict:
+    """An extra model call made by a guardrail. The team pays for it, and the trace shows it."""
+    calls: list[dict] = []
+    try:
+        reply, model = await state.router.complete(body, policy, failing, calls)
+    finally:
+        trace.guard_calls += [{**call, "purpose": purpose} for call in calls]
+    trace.add_usage(reply.get("usage"), model, state.settings.inr_per_usd)
+    return reply
+
+
+async def check_topics(state, team: Team, body: dict, failing: set[str], trace: Trace) -> None:
+    text = topics.user_text(body)
+    if not team.blocked_topics or not text.strip():
+        return
+    topic = topics.find_word(text, team.blocked_topics)
+    if topic is None:
+        check = topics.check_request(text, team.blocked_topics)
+        reply = await guard_call(state, "topic_check", check, "fastest", failing, trace)
+        topic = topics.read_verdict(reply, team.blocked_topics)
+    if topic is not None:
+        raise topics.blocked(topic)
+
+
+async def complete_json(
+    state, body: dict, validator, policy: str, failing: set[str], trace: Trace
+) -> tuple[dict, Model]:
+    """Get a reply that matches the schema, asking the model to repair it once if needed."""
+    body = {**body, "stream": False}
+    reply, model = await state.router.complete(body, policy, failing, trace.calls)
+    trace.served_by(model)
+    trace.add_usage(reply.get("usage"), model, state.settings.inr_per_usd)
+    problem = json_output.find_problem(reply, validator)
+    if problem:
+        repair = json_output.repair_request(body, reply, problem, model.name)
+        first_usage = reply.get("usage") or {}
+        reply = await guard_call(state, "json_repair", repair, policy, failing, trace)
+        if json_output.find_problem(reply, validator):
+            raise json_output.schema_failed()
+        usage = reply.get("usage") or {}
+        fields = ("prompt_tokens", "completion_tokens", "total_tokens")
+        reply["usage"] = {f: (first_usage.get(f) or 0) + (usage.get(f) or 0) for f in fields}
+    return reply, model
 
 
 @app.post("/v1/chat/completions")
@@ -104,15 +156,33 @@ async def chat_completions(request: Request):
     state = request.app.state
     team = await state.teams.authenticate(request.headers.get("authorization"))
     body = await read_chat_request(request)
+    validator = json_output.get_validator(body)
+    body, redactions = redact_request(body)  # from here on, nothing sees the personal details
     failing = parse_chaos(request.headers.get("x-tomato-chaos"))
     policy = team.routing_policy
     streamed = bool(body.get("stream"))
-    trace = Trace(team.id, body["model"], policy, streamed)
+    trace = Trace(team.id, body["model"], policy, streamed, redactions=redactions)
 
     hold = None
     handed_over = False
     try:
         hold = await state.limits.admit(team, body, trace.id)
+        await check_topics(state, team, body, failing, trace)
+
+        if validator:
+            reply, _ = await complete_json(state, body, validator, policy, failing, trace)
+            trace.status = "ok"
+            if not streamed:
+                return JSONResponse(reply, headers=trace_headers(trace))
+            # The reply is held back until it passes the check, then sent as one short stream.
+            trace.first_token_ms = trace.elapsed_ms()
+            events = [sse_event(c, wants_usage(body)) for c in json_output.as_chunks(reply)]
+            return StreamingResponse(
+                iter([*events, "data: [DONE]\n\n"]),
+                media_type="text/event-stream",
+                headers=trace_headers(trace),
+            )
+
         if streamed:
             first, rest, model = await state.router.stream(body, policy, failing, trace.calls)
             trace.first_token_ms = trace.elapsed_ms()
@@ -154,15 +224,15 @@ async def to_sse(
     hold: Hold,
     state,
 ) -> AsyncIterator[str]:
-    wants_usage = bool((body.get("stream_options") or {}).get("include_usage"))
+    show_usage = wants_usage(body)
     usage = first.get("usage")
     chunks = 1
     try:
-        yield sse_event(first, wants_usage)
+        yield sse_event(first, show_usage)
         async for chunk in rest:
             chunks += 1
             usage = chunk.get("usage") or usage  # the last one seen is the final count
-            yield sse_event(chunk, wants_usage)
+            yield sse_event(chunk, show_usage)
         trace.status = "ok"
         yield "data: [DONE]\n\n"
     except ProviderError as exc:
@@ -183,9 +253,13 @@ async def to_sse(
         await rest.aclose()  # also stops the provider call if the client disconnects
 
 
-def sse_event(chunk: dict, wants_usage: bool) -> str:
+def wants_usage(body: dict) -> bool:
+    return bool((body.get("stream_options") or {}).get("include_usage"))
+
+
+def sse_event(chunk: dict, show_usage: bool) -> str:
     """We always request usage upstream, so hide it from clients that did not ask for it."""
-    if not wants_usage and "usage" in chunk:
+    if not show_usage and "usage" in chunk:
         if not chunk.get("choices"):
             return ""
         chunk = {k: v for k, v in chunk.items() if k != "usage"}

@@ -41,6 +41,7 @@ COLUMNS = [
     "fell_back",
     "cache_hit",
     "calls",
+    "redactions",
 ]
 INSERT = (
     f"INSERT INTO traces ({', '.join(COLUMNS)}) "
@@ -59,6 +60,7 @@ def to_row(data: str) -> tuple:
     trace = json.loads(data)
     trace["created_at"] = datetime.fromisoformat(trace["created_at"])
     trace["calls"] = json.dumps(trace["calls"])
+    trace["redactions"] = json.dumps(trace["redactions"])
     return tuple(trace[column] for column in COLUMNS)
 
 

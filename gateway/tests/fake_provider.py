@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 app = FastAPI()
 seen: list[dict] = []  # request bodies, so tests can check what the gateway sent
 modes: dict[str, str] = {}  # provider name -> behaviour, "ok" by default
+replies: list[str] = []  # reply texts to give, in order, instead of "hi from ..."
 fail_once: dict[str, tuple[int, dict]] = {}  # provider name -> (status, headers) for one call
 
 USAGE = {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}
@@ -35,7 +36,8 @@ async def chat(provider: str, request: Request):
     base = {"id": "chatcmpl-1", "created": 1, "model": body["model"]}
     use_tool = bool(body.get("tools"))
     if not body.get("stream"):
-        message = {"role": "assistant", "content": None if use_tool else f"hi from {provider}"}
+        text = replies.pop(0) if replies else f"hi from {provider}"
+        message = {"role": "assistant", "content": None if use_tool else text}
         if use_tool:
             message["tool_calls"] = [TOOL_CALL]
         reason = "tool_calls" if use_tool else "stop"

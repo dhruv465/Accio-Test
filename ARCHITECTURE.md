@@ -66,6 +66,17 @@ flowchart LR
 - **When the provider reports no usage**, for example because the client left, the tokens are estimated and the trace says so.
 - **Test teams share a daily cap** (`EVAL_DAILY_INR`), because anyone can create one.
 
+## Guardrails
+
+- **Personal details are hidden first**, before limits, routing and tracing. Providers and traces only ever see placeholders such as `[PHONE]`.
+- **Order IDs can look like phone numbers.** A number is kept when a word such as "order" or capital letters such as `ORD-` come just before it. "My order 9876543210" is kept even if the caller meant a phone number.
+- **A bare 12-digit number** is hidden only if it passes the Aadhaar checksum, is written in groups of four, or follows the word Aadhaar.
+- **Blocked topics** use a free word match first, then ask the fastest model. This adds one model call to each request, but only for teams with blocked topics. If the check cannot be read, the request is refused.
+- **Only what users wrote is checked for topics**, not system prompts, tool results or the model's reply.
+- **JSON replies** are checked against the caller's schema. A bad reply goes back to the same model once, with the errors. A second bad reply is a 422 error.
+- **A streamed JSON reply is held back until it passes**, so the caller waits longer for the first token.
+- **Teams pay for these extra calls.** They count towards the budget and show in the trace.
+
 ## Tracing trade-offs
 
 - **A request never waits for tracing.** If the queue is full or Redis is down, the trace is dropped and counted in `/healthz`.

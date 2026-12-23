@@ -105,7 +105,7 @@ class EvalRunner:
         grader: str,
     ) -> None:
         body = {"model": model, "messages": render(prompt, item["variables"]), "temperature": 0}
-        body, redactions = redact_request(body)
+        body, redactions = redact_request(body, team.hide_people)
         trace = Trace(team.id, model, "eval", False, redactions=redactions)
         trace.prompt_name, trace.prompt_version = prompt.name, prompt.version
         output = error = hold = None

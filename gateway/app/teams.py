@@ -26,6 +26,7 @@ class Team:
     is_eval: bool
     cache_threshold: float
     cache_ttl_seconds: int
+    hide_people: bool
 
 
 TEAM_COLUMNS = ", ".join(f"t.{f.name}" for f in fields(Team) if f.name != "key_id")

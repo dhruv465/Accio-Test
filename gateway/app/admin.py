@@ -80,7 +80,7 @@ async def me(request: Request) -> dict:
 async def list_teams(request: Request) -> dict:
     rows = await request.app.state.teams.pool.fetch(
         """SELECT id, name, routing_policy, rpm, budget_inr::float8, token_budget, blocked_topics,
-                  cache_threshold, cache_ttl_seconds
+                  cache_threshold, cache_ttl_seconds, hide_people
            FROM teams WHERE NOT is_eval ORDER BY name"""
     )
     return {"teams": [dict(row) for row in rows]}
@@ -98,6 +98,8 @@ async def create_team(request: Request) -> dict:
     topics = body.get("blocked_topics") or []
     if not isinstance(topics, list) or not all(isinstance(t, str) for t in topics):
         raise bad_request("'blocked_topics' must be a list of strings.")
+    if not isinstance(body.get("hide_people", False), bool):
+        raise bad_request("'hide_people' must be true or false.")
     try:
         team_id, api_key = await request.app.state.teams.create(
             name=text(body, "name"),
@@ -106,6 +108,7 @@ async def create_team(request: Request) -> dict:
             budget_inr=number(body, "budget_inr", (int, float)),
             token_budget=number(body, "token_budget"),
             blocked_topics=topics,
+            hide_people=body.get("hide_people", False),
         )
     except asyncpg.UniqueViolationError:
         raise bad_request("A team with this name already exists.") from None

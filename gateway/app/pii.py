@@ -2,13 +2,15 @@
 
 Phone numbers, emails, Aadhaar and PAN become placeholders such as [PHONE]. The hard part is
 order IDs: 9876543210 can be a phone number or an order. We keep a number when the words or
-letters just before it say it is an ID, and hide it otherwise.
+letters just before it say it is an ID, and hide it otherwise. Names and postal addresses are in people.py.
 """
 
 import json
 import re
 from collections import Counter
 from typing import Any
+
+from .people import hide_people
 
 SEP = r"[\s:#=_\"'-]*"
 # "order 98...", "Order ID: 98...", "invoice no. is 98...", "ऑर्डर 98..."
@@ -144,32 +146,34 @@ def _find(text: str, before: str) -> list[tuple[int, int, str]]:
     return sorted(found)
 
 
-def redact(text: str, counts: Counter, before: str = "") -> str:
+def redact(text: str, counts: Counter, before: str = "", people: bool = False) -> str:
     parts, last = [], 0
     for start, end, kind in _find(text, before):
         parts += [text[last:start], f"[{kind.upper()}]"]
         last = end
         counts[kind] += 1
-    return "".join(parts) + text[last:]
+    text = "".join(parts) + text[last:]
+    # A label such as "address: " is never changed itself, so it can be cut off again.
+    return hide_people(before + text, counts)[len(before) :] if people else text
 
 
-def _walk(value: Any, counts: Counter, key: str = "", numbers: bool = False) -> Any:
+def _walk(value: Any, counts: Counter, people: bool, key: str = "", numbers: bool = False) -> Any:
     if isinstance(value, str):
         if key == "arguments":  # a tool call's arguments are JSON inside a string
             try:
                 arguments = json.loads(value)
             except ValueError:
-                return redact(value, counts)
+                return redact(value, counts, people=people)
             before = counts.total()
-            hidden = _walk(arguments, counts, numbers=True)
+            hidden = _walk(arguments, counts, people, numbers=True)
             return json.dumps(hidden, ensure_ascii=False) if counts.total() > before else value
-        return value if value.startswith("data:") else redact(value, counts, f"{key}: ")
+        return value if value.startswith("data:") else redact(value, counts, f"{key}: ", people)
     if isinstance(value, list):
-        return [_walk(v, counts, key, numbers) for v in value]
+        return [_walk(v, counts, people, key, numbers) for v in value]
     if isinstance(value, dict):
         # Inside a tool's arguments, "id" and "url" are ordinary text.
         return {
-            k: v if k in SKIPPED_KEYS and not numbers else _walk(v, counts, k, numbers)
+            k: v if k in SKIPPED_KEYS and not numbers else _walk(v, counts, people, k, numbers)
             for k, v in value.items()
         }
     if numbers and type(value) is int:
@@ -178,7 +182,10 @@ def _walk(value: Any, counts: Counter, key: str = "", numbers: bool = False) -> 
     return value
 
 
-def redact_request(body: dict) -> tuple[dict, dict[str, int]]:
-    """Return a safe copy of the request, and how many of each kind were hidden."""
+def redact_request(body: dict, people: bool = False) -> tuple[dict, dict[str, int]]:
+    """Return a safe copy of the request, and how many of each kind were hidden.
+
+    `people` also hides names and postal addresses.
+    """
     counts: Counter = Counter()
-    return _walk(body, counts), dict(counts)
+    return _walk(body, counts, people), dict(counts)

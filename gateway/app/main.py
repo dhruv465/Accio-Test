@@ -247,7 +247,9 @@ async def chat_completions(request: Request):
     body = await read_chat_request(request)
     body, prompt = await state.prompts.expand(team.id, body)
     validator = json_output.get_validator(body)
-    body, redactions = redact_request(body)  # from here on, nothing sees the personal details
+    body, redactions = redact_request(
+        body, team.hide_people
+    )  # from here on, nothing sees the personal details
     failing = parse_chaos(request.headers.get("x-tomato-chaos"))
     policy = team.routing_policy
     streamed = bool(body.get("stream"))

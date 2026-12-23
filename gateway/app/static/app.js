@@ -503,6 +503,7 @@ async function teams() {
   const [budgetLabel, budget] = input("Monthly budget in ₹", { type: "number", min: 0, step: "any" });
   const [topicsLabel, topics] = input("Blocked topics, with commas", {});
   const [policyLabel, policy] = select("Routing", [["cheapest", "Cheapest"], ["fastest", "Fastest"], ["best_quality", "Best quality"]], "cheapest");
+  const people = h("input", { type: "checkbox" });
   const key = h("p", { className: "secret", hidden: true });
   return [
     card("Teams", table([
@@ -512,9 +513,12 @@ async function teams() {
       ["Monthly budget", (t) => (t.budget_inr === null ? "none" : inr(t.budget_inr)), "num"],
       ["Token budget", (t) => limit(t.token_budget, ""), "num"],
       ["Blocked topics", (t) => t.blocked_topics.join(", ") || "none", "wrap"],
+      ["Names and addresses", (t) => (t.hide_people ? "hidden" : "kept")],
       ["Cache", (t) => (t.cache_ttl_seconds ? `${t.cache_threshold.toFixed(2)} for ${t.cache_ttl_seconds / 60} min` : "off")],
     ], data.teams), note("Test teams made through /api/eval/team are not listed.")),
     card("New team", h("div", { className: "form" }, nameLabel, policyLabel, rpmLabel, budgetLabel, topicsLabel),
+      h("div", { className: "chips" }, h("label", {}, people, "Hide names and postal addresses")),
+      note("Phone numbers, emails, Aadhaar and PAN are always hidden. Hiding names too means the assistant cannot use the customer's name."),
       action("Create team", "plus", async () => {
         const created = await api("teams", {
           name: name.value,
@@ -522,6 +526,7 @@ async function teams() {
           rpm: rpm.value ? Number(rpm.value) : null,
           budget_inr: budget.value ? Number(budget.value) : null,
           blocked_topics: topics.value.split(",").map((t) => t.trim()).filter(Boolean),
+          hide_people: people.checked,
         });
         key.replaceChildren("API key, shown only once", h("code", {}, created.api_key));
         key.hidden = false;

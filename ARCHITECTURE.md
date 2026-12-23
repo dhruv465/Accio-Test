@@ -18,7 +18,7 @@ flowchart LR
 
 1. `teams.py` hashes the bearer key and finds the team. The result is cached for 30 seconds.
 2. `main.py` checks the few fields the gateway relies on. Other fields pass through unchanged.
-3. `pii.py` hides personal details.
+3. `pii.py` hides personal details, and `people.py` hides names and addresses for teams that ask for it.
 4. `limits.py` checks the rate limit and budgets, and holds an estimated cost.
 5. `topics.py` refuses blocked words. Then `cache.py` looks for an earlier answer, and a match ends the request here.
 6. For a team with blocked topics, a model checks the question.
@@ -31,7 +31,7 @@ flowchart LR
 
 ## Data model
 
-- `teams`: name, routing policy, requests per minute, rupee and token budgets, cache threshold and expiry, blocked topics.
+- `teams`: name, whether names and addresses are hidden, routing policy, requests per minute, rupee and token budgets, cache threshold and expiry, blocked topics.
 - `api_keys`: belongs to a team. Holds a SHA-256 hash and a short prefix, never the key itself.
 - `prompts`, `prompt_versions`, `datasets`, `eval_runs`, `eval_results`: the prompt library and its test results, each owned by a team.
 - `orders`, `refunds`, `agent_sessions`: mock data and conversations of the refund agent. Personal details are hidden before a conversation is stored.
@@ -87,6 +87,8 @@ Real tests showed that a model that thinks first can use up its token limit and 
 - **Personal details are hidden first**, before limits, routing and tracing. Providers and traces only ever see placeholders such as `[PHONE]`.
 - **Order IDs can look like phone numbers.** A number is kept when a word such as "order" or capital letters such as `ORD-` come just before it. "My order 9876543210" is kept even if the caller meant a phone number.
 - **A bare 12-digit number** is hidden only if it passes the Aadhaar checksum, is written in groups of four, or follows the word Aadhaar.
+- **Names and postal addresses are hidden only if the team asks** (`hide_people`, off by default, on for the refund agent). A chat app often needs the name: "what did I say my name was?" cannot be answered once it is hidden.
+- **A blocked topic returns HTTP 400** with the code `blocked_topic`, in OpenAI's error format, so the official SDKs raise their normal error. The brief does not say what to return. We followed [Azure OpenAI](https://learn.microsoft.com/azure/ai-services/openai/concepts/content-filter), which answers a filtered prompt with a 400 too.
 - **Blocked topics** use a free word match first, then ask the fastest model. This adds one model call to each request, but only for teams with blocked topics. If the check cannot be read, the request is refused.
 - **Only what users wrote is checked for topics**, not system prompts, tool results or the model's reply.
 - **JSON replies** are checked against the caller's schema. A bad reply goes back to the same model once, with the errors. A second bad reply is a 422 error.
@@ -140,7 +142,8 @@ Real tests showed that a model that thinks first can use up its token limit and 
 
 ## Backups
 
-- **`deploy/backup.sh` saves the database every day** and keeps the last 7 days. The files are on the same server, so they help after a bad change, but not if the server is lost. For real use they should go to separate storage.
+- **`deploy/backup.sh` saves the database every day** and keeps the last 7 days. These files help after a bad change, but not if the server is lost.
+- **A Mac copies the newest file every day** and checks its checksum, so one copy is off the server. It only runs when the Mac is on, and from its usual network. For real use the copies should go to separate cloud storage.
 
 ## Experiments
 
@@ -159,7 +162,7 @@ Real tests showed that a model that thinks first can use up its token limit and 
 
 ## Known limits
 
-- Names and postal addresses are not hidden, in Hindi or in English. Finding them needs a language model, which would slow every request.
+- Names and postal addresses are found only from the words around them (`people.py`), such as "my name is" or a flat number followed by a street. "Asha here" and "I am Asha" are missed, and a menu line such as "Name: Butter Chicken" is hidden by mistake. A language model would find more, but it would slow every request.
 - Spend totals live only in Redis. They survive a restart, but losing the Redis volume resets them.
 - `speed_rank` and `quality_rank` in `config/models.json` are starting guesses, not measurements.
 - Prices in that file are set by hand and must be checked against each provider's page. The exchange rate is the [Federal Reserve figure](https://fred.stlouisfed.org/graph/?id=DEXINUS) for 11 December 2026.

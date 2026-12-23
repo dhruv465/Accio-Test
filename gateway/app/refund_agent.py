@@ -141,7 +141,7 @@ async def new_key(pool: asyncpg.Pool) -> str:
     team_id = await pool.fetchval("SELECT id FROM teams WHERE name = $1", TEAM)
     if team_id is None:
         # Anyone can use the demo, so its team has limits.
-        _, api_key = await teams.create(name=TEAM, rpm=60, budget_inr=100)
+        _, api_key = await teams.create(name=TEAM, rpm=60, budget_inr=100, hide_people=True)
         return api_key
     await pool.execute(
         "UPDATE api_keys SET revoked_at = now() WHERE team_id = $1 AND revoked_at IS NULL", team_id
@@ -212,7 +212,7 @@ async def chat(request: Request) -> dict:
         raise bad_request("This conversation is too long. Please start a new one.")
 
     # The gateway would hide personal details too, but this conversation is also stored here.
-    messages.append({"role": "user", "content": redact(text, Counter())})
+    messages.append({"role": "user", "content": redact(text, Counter(), people=True)})
     steps, calls = [], []
     reply = "Sorry, I could not finish this. Please try again, or ask for a person."
     for _ in range(MAX_STEPS):

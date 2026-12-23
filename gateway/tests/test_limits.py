@@ -4,6 +4,7 @@ import pytest
 from openai import AsyncOpenAI, RateLimitError
 from redis.asyncio import Redis
 
+from app import limits as limits_module
 from app.limits import HOLD_SECONDS, MICRO
 from app.main import app
 
@@ -155,7 +156,27 @@ async def test_sdk_sees_a_rate_limit_error(gateway_url, new_team):
             await client.chat.completions.create(**BODY)
 
 
+async def test_cost_is_counted_once_when_redis_is_slow_to_answer(new_team, redis, monkeypatch):
+    monkeypatch.setattr(limits_module, "SETTLE_WAITS", (0, 0))
+    ask = await new_team()
+    script, tries = app.state.limits.settle_script, []
+
+    async def slow(**call):
+        tries.append(1)
+        if len(tries) == 1:
+            raise TimeoutError  # Redis never got it
+        await script(**call)
+        if len(tries) == 2:
+            raise TimeoutError  # Redis did it, but the reply was lost
+
+    monkeypatch.setattr(app.state.limits, "settle_script", slow)
+    assert (await ask()).status_code == 200
+    assert len(tries) == 3
+    assert (await spend(redis))["tokens"] == 18
+
+
 async def test_requests_pass_when_redis_is_down(new_team, monkeypatch):
+    monkeypatch.setattr(limits_module, "SETTLE_WAITS", (0, 0))
     ask = await new_team(rpm=1)
     async with Redis.from_url("redis://127.0.0.1:1") as dead:
         limits = app.state.limits

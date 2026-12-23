@@ -28,6 +28,7 @@ MICRO = 1_000_000
 HOLD_SECONDS = 600  # a hold left behind by a crash frees itself after this
 DEFAULT_REPLY_TOKENS = 1000  # assumed when the caller sets no maximum
 NO_LIMIT = -1
+SETTLE_WAITS = (0.5, 2)  # seconds to wait before each new try, if Redis does not answer
 
 ADMIT = """
 local rate_key, spend_key, holds_key, eval_key = KEYS[1], KEYS[2], KEYS[3], KEYS[4]
@@ -73,6 +74,8 @@ return {'ok', 0}
 
 SETTLE = """
 local spend_key, holds_key, eval_key = KEYS[1], KEYS[2], KEYS[3]
+-- After a timeout we cannot know if Redis ran this, so it is sent again. Count it only once.
+if not redis.call('SET', KEYS[4], 1, 'NX', 'EX', 60) then return end
 redis.call('ZREM', holds_key, ARGV[1])
 redis.call('HINCRBY', spend_key, 'micro_inr', ARGV[2])
 redis.call('HINCRBY', spend_key, 'tokens', ARGV[3])
@@ -181,13 +184,19 @@ class Limits:
         task.add_done_callback(self.settling.discard)
 
     async def _settle(self, hold: Hold, micro_inr: int, tokens: int) -> None:
-        try:
-            await self.settle_script(
-                keys=[hold.spend_key, hold.holds_key, hold.eval_key],
-                args=[hold.member, micro_inr, tokens, int(hold.is_eval)],
-            )
-        except (RedisError, OSError) as exc:
-            log.error("could not record %d micro-rupees: %s", micro_inr, type(exc).__name__)
+        for wait in (*SETTLE_WAITS, None):
+            try:
+                await self.settle_script(
+                    keys=[hold.spend_key, hold.holds_key, hold.eval_key, f"settled:{hold.member}"],
+                    args=[hold.member, micro_inr, tokens, int(hold.is_eval)],
+                )
+                return
+            except (RedisError, OSError) as exc:
+                if wait is None:
+                    name = type(exc).__name__
+                    log.error("could not record %d micro-rupees: %s", micro_inr, name)
+                    return
+            await asyncio.sleep(wait)
 
     async def drain(self) -> None:
         await asyncio.gather(*self.settling)

@@ -125,15 +125,21 @@ $load down -v   # removes only the load test's own containers and data
 
 Every question is different, so each request goes through the whole path: limits, a cache search that finds nothing, routing and tracing. The `Server-Timing` response header shows how long each step took, and the test adds these up for the slowest requests. "Added time" is the time to the first text, minus the time the fake provider took.
 
-Results on the live server (AWS t3.small, 2 shared CPUs, 2 GB) on 23 December 2026, with 50 streams at once for 40 seconds. The load generator and the fake provider ran on the same server, and used about half of one CPU.
+Results on the live server (AWS t3.small, 2 shared CPUs, 2 GB) on 23 December 2026, with 50 streams at once for 40 seconds. In the first three rows, the load generator and the fake provider ran on the same server and used about half of one CPU. In the last three, they ran on a second t3.small in the same network, so the gateway had its server to itself.
 
 | Added before the first text | p50 | p95 | p99 | Failed |
 | --- | --- | --- | --- | --- |
 | First version, best run | 217 ms | 552 ms | 628 ms | 0 of 943 |
 | After the speed work, best run | 37 ms | 131 ms | 275 ms | 0 of 1,034 |
 | After the speed work, worst run | 44 ms | 182 ms | 365 ms | 0 of 1,021 |
+| Load from a second server, run 1 | 25 ms | 119 ms | 225 ms | 0 of 1,050 |
+| Load from a second server, run 2 | 28 ms | 322 ms | 1,637 ms | 0 of 1,000 |
+| Load from a second server, run 3 | 21 ms | 54 ms | 91 ms | 0 of 1,056 |
 
-**The target of 50 ms at p95 is not met yet.** One stream on its own gets about 14 ms. With 50, requests wait for the processor, mostly in the embedding and cache search steps. The disk was at most 6% busy, so it is not the cause.
+**The target of 50 ms at p95 is not met.** The typical request gets 21 to 28 ms, and the best run missed the target by 4 ms.
+
+- **What slows the other two runs:** for 3 to 4 seconds in each, AWS gave 11 to 65% of the server's processor time to someone else (`st` in `vmstat`). Run 3 had no such pause. A server with its own processors should avoid this.
+- **What breaks first with more load:** the processor. With 100 streams it is about 85% busy, and the added time is 149 ms at p50 and 312 ms at p95, still with no failures. The slowest steps are the embedding and the cache search.
 
 ## AI usage log
 
@@ -154,3 +160,4 @@ Results on the live server (AWS t3.small, 2 shared CPUs, 2 GB) on 23 December 20
 | 23 Dec 2026 | Claude Code added the MCP server and hiding of numbers written as words | Tests with the official MCP client, and Hindi, Hinglish and English examples. A speed check found that very long words froze the email search; fixed, with a test |
 | 23 Dec 2026 | Claude Code cut the gateway's processor use by about 45% after the first load test missed its target | A profile of the gateway under load, the same test before and after each change, and a comparison of the small and full embedding models on 33 question pairs |
 | 23 Dec 2026 | Claude Code added A/B routing and shadow traffic | Tests of the split on 5,000 users, fallback, ratings, a slow and a failing shadow model, and screenshots of the page |
+| 23 Dec 2026 | Claude Code repeated the load test from a second server, and found that a few costs were lost when Redis was slow to answer | Processor figures for each second on both servers. Costs are now sent again, with a test that they are counted only once |

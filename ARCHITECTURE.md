@@ -71,7 +71,7 @@ Real tests showed that a model that thinks first can use up its token limit and 
 ## Budgets and rate limits
 
 - **Rate limit:** Redis keeps the time of each request a key made in the last 60 seconds. Refused requests do not count.
-- **Budget:** each request holds an estimated cost first, then the provider's token count decides the real cost. Budgets reset each calendar month, in Indian time.
+- **Budget:** each request holds an estimated cost first, then the provider's token count decides the real cost. Budgets reset each calendar month, in Indian time. If Redis is slow to answer, the cost is sent up to three times and still counted once.
 - **Parallel requests cannot race.** All checks run in one Lua script, which Redis never interrupts.
 - **A team can go over by its last request.** We refuse a request when nothing is left, not when the estimate is larger than what is left. Otherwise a small budget could refuse requests that would have fitted.
 - **If Redis is down, requests go through unchecked.** Stopping all 40 teams seemed worse. The spend caps on the provider accounts are the backstop.

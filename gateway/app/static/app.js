@@ -33,14 +33,20 @@ function table(columns, rows, onOpen) {
   // columns: [title, row => value, "num" | "wrap"?]
   const cell = (tag, kind, value) => h(tag, { className: kind || "" }, value ?? "–");
   return h("div", { className: "scroll" }, h("table", {},
-    h("thead", {}, h("tr", {}, columns.map(([title, , kind]) => cell("th", kind, title)))),
+    h("thead", {}, h("tr", {}, columns.map(([title, , kind]) => cell("th", kind, title)), onOpen && h("th"))),
     h("tbody", {}, rows.map((row) => {
       const tr = h("tr", {}, columns.map(([, value, kind]) => cell("td", kind, value(row))));
       if (onOpen) {
-        tr.className = "open";
-        tr.tabIndex = 0;
-        tr.addEventListener("click", () => onOpen(row, tr));
-        tr.addEventListener("keydown", (e) => e.key === "Enter" && onOpen(row, tr));
+        // Pressing a row opens its details in a new row below it. Pressing again closes them.
+        const toggle = async () => {
+          if (tr.ariaExpanded === "true") tr.nextSibling.remove();
+          else tr.after(h("tr", { className: "detail" }, h("td", { colSpan: columns.length + 1 }, await onOpen(row))));
+          tr.ariaExpanded = String(tr.ariaExpanded !== "true");
+        };
+        Object.assign(tr, { className: "open", tabIndex: 0, ariaExpanded: "false" });
+        tr.append(h("td", { className: "arrow" }, icon("down")));
+        tr.addEventListener("click", toggle);
+        tr.addEventListener("keydown", (e) => e.key === "Enter" && toggle());
       }
       return tr;
     })),
@@ -48,16 +54,20 @@ function table(columns, rows, onOpen) {
 }
 const card = (title, ...content) => h("section", { className: "card" }, h("h2", {}, title), content);
 const note = (text) => h("p", { className: "note" }, text);
+const empty = (text) => h("p", { className: "empty" }, icon("wait"), text);
+const field = (label, control) => h("label", { className: "field" }, label, control);
+// How something is doing: an icon and a word, so it never depends on colour alone.
+const state = (kind, text) => h("span", { className: `state ${kind}` }, icon(kind), text);
 
 function select(label, options, value, onchange) {
   const box = h("select", { onchange: () => onchange?.(box.value) },
     options.map(([v, text]) => h("option", { value: v }, text)));
   box.value = value;
-  return [h("label", {}, label, box), box];
+  return [field(label, box), box];
 }
 
 // A button that shows what went wrong beside it.
-function action(text, run) {
+function action(text, name, run) {
   const message = h("span", { role: "status" });
   const button = h("button", {
     type: "button",
@@ -75,62 +85,64 @@ function action(text, run) {
       }
       button.disabled = false;
     },
-  }, text);
-  return h("span", {}, button, " ", message);
+  }, icon(name), text);
+  return h("span", { className: "action" }, button, message);
 }
 
 // ---- Overview ----
 
 let hours = 24;
 const PERIODS = [[1, "Hour"], [24, "Day"], [168, "Week"], [720, "Month"]];
-const COLORS = ["var(--series-2)", "var(--series-1)", "var(--series-3)"];
-const ON_COLOR = ["#1a0a04", "#ffffff", "#101a02"];
+// Blue, green and violet name things. Orange is kept for problems, so it always means one.
+const COLORS = ["var(--series-1)", "var(--series-2)", "var(--series-3)"];
+const ON_COLOR = ["#ffffff", "#101a02", "#ffffff"];
 const OTHER = "var(--series-4)";
+const PROBLEM = "var(--problem)";
 
 // A few buttons where one is pressed.
 const picks = (label, options, value, onpick) => h("div", { className: "picks", role: "group", ariaLabel: label },
   options.map(([v, text]) => h("button", { ariaPressed: String(v === value), onclick: () => onpick(v) }, text)));
 const head = (title, about, side) => h("div", { className: "head" }, h("div", {}, h("h2", {}, title), about && note(about)), side);
 
-function plate(data, timeLabel) {
+const lastPeriod = () => `in the last ${{ 1: "hour", 24: "24 hours", 168: "7 days", 720: "30 days" }[hours]}`;
+
+const PROVIDER_STATES = {
+  working: ["ok", "Working"],
+  unused: ["wait", "Not used in this period"],
+  failing: ["problem", "Last call failed"],
+  paused: ["paused", "Paused after repeated failures"],
+  spent: ["paused", "Spending limit reached"],
+};
+
+// The plate answers the first question about a gateway: is everything working?
+function health(data) {
+  const { requests, refused, failed } = data.total;
+  const asked = requests - refused;
+  const count = (...states) => data.providers.filter((p) => states.includes(p.state)).length;
+  const down = count("failing", "paused", "spent");
+  const all = data.providers.length;
+  const title = all === 0 ? "No provider is set up" : down === 0 ? (count("unused") ? "No provider has a problem" : "All providers are working") : `${down} of ${all} providers ${down === 1 ? "has" : "have"} a problem`;
+  return h("section", { className: "plate wide" },
+    h("p", { className: "now" }, state(down || !all ? "problem" : "ok", title)),
+    h("div", { className: "figure" }, share(asked - failed, asked)),
+    h("p", {}, asked ? `of ${asked.toLocaleString()} requests answered ${lastPeriod()}` : `No requests ${lastPeriod()}`),
+    h("ul", { className: "providers" }, data.providers.map((p) => {
+      const [kind, text] = PROVIDER_STATES[p.state];
+      return h("li", {}, h("b", {}, p.name), state(kind, text),
+        h("span", {}, p.calls ? `${share(p.calls - p.failed, p.calls)} of ${p.calls.toLocaleString()} calls worked` : ""),
+        h("span", {}, p.p50_ms === null ? "" : `${ms(p.p50_ms)} typical`));
+    })));
+}
+
+function spend(data, timeLabel) {
   const t = data.total;
   let sum = 0;
   const adding = data.steps.map((x) => (sum += x.cost_inr));
-  const each = t.requests ? t.cost_inr / t.requests : null;
-  return h("section", { className: "plate wide" },
-    h("p", {}, `Spent in the last ${{ 1: "hour", 24: "24 hours", 168: "7 days", 720: "30 days" }[hours]}`),
-    h("div", { className: "figure" }, h("small", {}, "₹"), inr(t.cost_inr).slice(1)),
-    h("p", {}, h("b", {}, t.requests.toLocaleString()), " requests, ", h("b", {}, inr(each)), " each on average"),
-    h("p", {}, h("b", {}, t.tokens.toLocaleString()), " tokens"),
-    totalLine({ times: data.steps.map((x) => x.start), values: adding, format: inr, timeLabel }));
-}
-
-// The busiest models as a stack of cards. Pressing one brings it to the front.
-function modelCards(data) {
-  const models = data.models.slice(0, 3);
-  let order = models.map((_, i) => i).reverse();
-  const cards = models.map((m, i) => {
-    const button = colored("button", COLORS[i],
-      h("span", { className: "name" }, h("span", {}, m.name.split("/").at(-1)), h("span", {}, `${m.requests.toLocaleString()} requests`)),
-      h("span", { className: "figure" }, ms(m.p50_ms)),
-      h("span", { className: "foot" }, `typical answer time · ${inr(m.cost_inr)} spent`));
-    button.style.setProperty("--on-c", ON_COLOR[i]);
-    button.addEventListener("click", () => {
-      order = [...order.filter((x) => x !== i), i];
-      place();
-    });
-    return button;
-  });
-  const place = () => order.forEach((i, at) => {
-    cards[i].style.setProperty("--at", at);
-    cards[i].style.setProperty("--behind", order.length - 1 - at);
-    cards[i].style.zIndex = at;
-    cards[i].ariaPressed = String(at === order.length - 1);
-  });
-  place();
-  return h("section", { className: "card slim" },
-    head("Models", models.length > 1 && "Press a card to bring it forward"),
-    models.length ? h("div", { className: "stack" }, cards) : note("No answers in this period."),
+  return h("section", { className: "card slim spend" },
+    head("Spend", lastPeriod().replace("in", "In")),
+    h("p", { className: "figure big" }, inr(t.cost_inr)),
+    note(`${inr(t.requests ? t.cost_inr / t.requests : null)} for each request, ${t.tokens.toLocaleString()} tokens`),
+    totalLine({ times: data.steps.map((x) => x.start), values: adding, format: inr, timeLabel }),
     data.caps.map((c) => {
       const bar = h("i");
       bar.style.width = `${Math.min(100, (100 * c.spent_usd) / c.cap_usd)}%`;
@@ -139,6 +151,23 @@ function modelCards(data) {
           h("span", {}, h("b", {}, `$${c.spent_usd.toFixed(c.spent_usd < 1 ? 4 : 2)}`), ` of $${c.cap_usd.toFixed(2)}`)),
         h("div", { className: "meter" }, bar));
     }));
+}
+
+// The busiest models side by side, with the same four numbers for each.
+function modelCards(data) {
+  const fact = (label, value) => h("div", {}, h("dt", {}, label), h("dd", {}, value));
+  return h("section", { className: "card" }, head("Models", "The busiest three. The table below lists them all."),
+    data.models.length === 0 && empty("No answers in this period."),
+    h("div", { className: "models" }, data.models.slice(0, 3).map((m, i) => {
+      const el = colored("article", COLORS[i],
+        h("div", { className: "name" }, h("span", {}, m.name.split("/").at(-1)), h("span", {}, `${m.requests.toLocaleString()} requests`)),
+        h("div", { className: "figure" }, ms(m.p50_ms)),
+        h("div", {}, "typical answer time"),
+        h("dl", {}, fact("Slowest 5%", ms(m.p95_ms)), fact("Error rate", share(m.failed, m.requests - m.refused)),
+          fact("Per request", inr(m.requests ? m.cost_inr / m.requests : null))));
+      el.style.setProperty("--on-c", ON_COLOR[i]);
+      return el;
+    })));
 }
 
 function spendByTeam(teams) {
@@ -163,7 +192,7 @@ function spendByTeam(teams) {
     h("p", { className: "figure big" }, inr(total)), bar,
     h("ul", { className: "list" }, top.map((x) => h("li", {}, swatch(x.color), h("span", { className: "grow", title: x.name }, x.name),
       note(`${x.requests.toLocaleString()} requests`), h("b", { className: "figure" }, inr(x.cost_inr))))),
-    top.length === 0 && note("Nothing in this period."));
+    top.length === 0 && empty("Nothing in this period."));
 }
 
 function latest(traces) {
@@ -171,15 +200,16 @@ function latest(traces) {
     head("Latest requests", "", h("a", { href: "#Requests", className: "note" }, "All requests")),
     h("ul", { className: "list" }, traces.slice(0, 6).map((t) => {
       const ok = t.status === "ok";
-      const badge = colored("span", ok ? "var(--raised)" : "var(--series-2)", icon(ok ? (t.cache_hit ? "cached" : "ok") : "problem"));
+      const fine = ok || t.refused;
+      const badge = colored("span", fine ? "var(--raised)" : PROBLEM, icon(ok ? (t.cache_hit ? "cached" : "ok") : t.refused ? "refused" : "problem"));
       badge.className = "badge";
-      badge.style.setProperty("--on-c", ok ? "var(--ink)" : "#1a0a04");
+      badge.style.setProperty("--on-c", fine ? "var(--ink)" : "#1a0a04");
       const facts = [t.team, t.cache_hit && "from the cache", t.fell_back && "switched provider", when(t.created_at)];
       return h("li", {}, badge,
         h("span", { className: "grow" }, ok ? t.model.split("/").at(-1) : (t.error_code || "client left").replaceAll("_", " "), h("div", { className: "note" }, facts.filter(Boolean).join(" · "))),
         h("b", { className: "figure" }, ms(t.latency_ms)));
     })),
-    traces.length === 0 && note("No requests yet."));
+    traces.length === 0 && empty("No requests yet."));
 }
 
 async function overview() {
@@ -191,7 +221,7 @@ async function overview() {
   const parts = [
     { name: "Answered", color: "var(--series-1)", values: data.steps.map((x) => x.requests - x.refused - x.failed) },
     { name: "Refused", color: OTHER, values: data.steps.map((x) => x.refused) },
-    { name: "Failed", color: "var(--series-2)", values: data.steps.map((x) => x.failed) },
+    { name: "Failed", color: PROBLEM, values: data.steps.map((x) => x.failed) },
   ];
   const keys = h("dl", { className: "keys" }, parts.map((part) => {
     const swatch = colored("i", part.color);
@@ -213,7 +243,7 @@ async function overview() {
       hours = v;
       show();
     }),
-    h("div", { className: "pair" }, plate(data, timeLabel), modelCards(data)),
+    h("div", { className: "pair" }, health(data), spend(data, timeLabel)),
     h("div", { className: "tiles" },
       tile("Latency p50", ms(t.p50_ms), "half are faster"),
       tile("Latency p95", ms(t.p95_ms), "95% are faster"),
@@ -221,6 +251,7 @@ async function overview() {
       tile("Cache hit rate", share(t.cache_hits, t.cache_lookups), `${t.cache_hits} of ${t.cache_lookups} lookups`),
       tile("Switched provider", t.fell_back.toLocaleString(), "saved by fallback"),
     ),
+    modelCards(data),
     h("div", { className: "pair" },
       h("section", { className: "card wide" }, head("Requests", "Refused means a limit or rule said no", keys), columnChart({ times, parts, timeLabel })),
       spendByTeam(data.teams)),
@@ -230,7 +261,7 @@ async function overview() {
         title: "Latency", times, timeLabel, format: ms, className: "slim", size: [400, 270],
         series: [
           { name: "p50", color: "var(--series-1)", values: data.steps.map((x) => x.p50_ms) },
-          { name: "p95", color: "var(--series-2)", values: data.steps.map((x) => x.p95_ms) },
+          { name: "p95", color: "var(--ink)", values: data.steps.map((x) => x.p95_ms) },
         ],
       })),
     card("All teams", table(columns("Team"), data.teams)),
@@ -242,11 +273,11 @@ async function overview() {
 
 const filter = { team: "", only: "all", find: "" };
 
-const status = (t) => h("span", { className: `state${t.status === "ok" ? "" : " bad"}` }, t.status === "ok" ? "ok" : t.error_code || "client left");
+const status = (t) => (t.status === "ok" ? state("ok", "ok") : state(t.refused ? "refused" : "problem", (t.error_code || "client left").replaceAll("_", " ")));
 
 function traceDetail(t) {
   const fact = (label, value) => h("div", { className: "field" }, label, h("span", {}, value ?? "–"));
-  return h("div", { className: "card" },
+  return h("div", { className: "inset" },
     h("div", { className: "row" },
       fact("Trace id", t.id),
       fact("Routing policy", t.policy),
@@ -262,7 +293,7 @@ function traceDetail(t) {
       ["Provider", (c) => c.provider],
       ["Model", (c) => c.model],
       ["Time", (c) => ms(c.ms), "num"],
-      ["Result", (c) => h("span", { className: `state${c.error ? " bad" : ""}` }, c.error || "ok")],
+      ["Result", (c) => state(c.error ? "problem" : "ok", c.error || "ok")],
     ], t.calls),
   );
 }
@@ -275,12 +306,12 @@ async function requests() {
   };
   const [team] = select("Team", [["", "All teams"], ...teams.map((t) => [t.name, t.name])], filter.team, set("team"));
   const only = picks("Show", [["all", "Everything"], ["problems", "Errors and refusals"], ["fell_back", "Switched provider"], ["cached", "Cache hits"]], filter.only, set("only"));
-  const find = h("input", { value: filter.find, placeholder: "Paste an id", onchange: () => set("find")(find.value) });
+  const find = h("input", { type: "search", value: filter.find, placeholder: "Paste an id", onchange: () => set("find")(find.value) });
   return [
     only,
-    h("div", { className: "row" }, team, h("label", {}, "Trace id", find), h("button", { className: "quiet", onclick: show }, "Refresh")),
+    h("div", { className: "row" }, team, field("Trace id", find), h("button", { className: "quiet", onclick: show }, icon("refresh"), "Refresh")),
     card("Latest requests", note("Select a request to see each provider call. Prompts and replies are never stored."),
-      data.traces.length === 0 ? note("No requests match.") : table([
+      data.traces.length === 0 ? empty("No requests match.") : table([
         ["Time", (t) => when(t.created_at)],
         ["Team", (t) => t.team],
         ["Status", status],
@@ -289,11 +320,7 @@ async function requests() {
         ["Tokens", (t) => t.prompt_tokens === null ? "–" : (t.prompt_tokens + t.completion_tokens).toLocaleString(), "num"],
         ["Cost", (t) => inr(t.cost_inr), "num"],
         ["Latency", (t) => ms(t.latency_ms), "num"],
-      ], data.traces, (t, tr) => {
-        const open = tr.nextSibling?.classList?.contains("detail");
-        if (open) return tr.nextSibling.remove();
-        tr.after(h("tr", { className: "detail" }, h("td", { colSpan: 8 }, traceDetail(t))));
-      })),
+      ], data.traces, traceDetail)),
   ];
 }
 
@@ -315,7 +342,7 @@ function evalResult(run) {
   const columns = run.summary.map((x) => [x.version, x.model]);
   const items = [...new Set(run.results.map((r) => r.item))];
   const find = (item, [version, model]) => run.results.find((r) => r.item === item && r.version === version && r.model === model);
-  return h("div", {},
+  return h("div", { className: "inset" },
     run.status === "failed" && h("p", { className: "error" }, "This run stopped before it finished."),
     table([
       ["Version", (x) => `v${x.version}`],
@@ -326,11 +353,11 @@ function evalResult(run) {
       ["Cost", (x) => inr(x.cost_inr), "num"],
       ["Failed calls", (x) => x.errors, "num"],
     ], run.summary),
-    h("details", {}, h("summary", {}, "Every answer"), table([
+    h("details", {}, h("summary", {}, icon("down"), "Every answer"), table([
       ["Item", (item) => item + 1],
       ...columns.map((c) => [`v${c[0]} on ${c[1]}`, (item) => {
         const r = find(item, c);
-        return r && h("span", { className: `state${r.passed ? "" : " bad"}` }, r.error || r.output);
+        return r && state(r.passed ? "ok" : "problem", r.error || r.output);
       }, "wrap"]),
     ], items)),
   );
@@ -338,7 +365,7 @@ function evalResult(run) {
 
 async function prompts() {
   const picker = await teamPicker();
-  if (teamId === null) return [card("Prompts", note("Create a team first."))];
+  if (teamId === null) return [card("Prompts", empty("Create a team first."))];
   const base = `teams/${teamId}`;
   const [{ prompts }, { datasets }, { evals }] = await Promise.all([api(`${base}/prompts`), api(`${base}/datasets`), api(`${base}/evals`)]);
 
@@ -346,12 +373,11 @@ async function prompts() {
   const system = h("textarea", { placeholder: "Optional system message" });
   const user = h("textarea", { placeholder: "Is this a refund request? {{text}}" });
   const why = h("input", { placeholder: "What changed" });
-  const editor = h("details", { className: "card" }, h("summary", {}, "Write a new version"),
+  const editor = h("details", { className: "card" }, h("summary", {}, icon("down"), "Write a new version"),
     note("Use {{name}} for a variable. The first version goes live at once. Later ones wait until you promote them."),
-    h("div", { className: "row" }, h("label", {}, "Prompt name", name), h("label", {}, "Note", why)),
-    h("label", { className: "field" }, "System message", system),
-    h("label", { className: "field" }, "User message", user),
-    action("Save version", async () => {
+    h("div", { className: "form" }, field("Prompt name", name), field("Note", why)),
+    h("div", { className: "form two" }, field("System message", system), field("User message", user)),
+    action("Save version", "ok", async () => {
       const messages = [];
       if (system.value.trim()) messages.push({ role: "system", content: system.value });
       if (user.value.trim()) messages.push({ role: "user", content: user.value });
@@ -362,8 +388,8 @@ async function prompts() {
   const cards = prompts.map((p) => card(p.name, table([
     ["Version", (v) => `v${v.version}`],
     ["", (v) => v.version === p.live_version
-      ? h("span", { className: "state" }, "live")
-      : action("Make live", async () => {
+      ? state("ok", "live")
+      : action("Make live", "send", async () => {
         await api(`${base}/prompts/${encodeURIComponent(p.name)}/promote`, { version: v.version });
         show();
       })],
@@ -378,18 +404,19 @@ async function prompts() {
         editor.open = true;
         editor.scrollIntoView();
       },
-    }, "Edit as new")],
+    }, icon("edit"), "Edit as new")],
   ], p.versions)));
 
   const evalCard = card("Compare versions", note("Every version answers every item on every model. A failed call counts as a wrong answer."));
   if (prompts.length && datasets.length) {
     const [promptLabel, promptBox] = select("Prompt", prompts.map((p) => [p.name, p.name]), prompts[0].name);
     const [dataLabel, dataBox] = select("Dataset", datasets.map((d) => [d.name, `${d.name} (${d.items.length} items, ${d.grader})`]), datasets[0].name);
-    const versions = h("input", { value: "1, 2", size: 8 });
+    const versions = h("input", { value: "1, 2", placeholder: "1, 2" });
     const models = me.models.map((m) => h("input", { type: "checkbox", value: m, checked: true }));
-    evalCard.append(h("div", { className: "row" }, promptLabel, dataLabel, h("label", {}, "Versions", versions),
-      models.map((box) => h("span", {}, box, ` ${box.value}`)),
-      action("Run", async () => {
+    evalCard.append(h("div", { className: "form" }, promptLabel, dataLabel, field("Versions", versions)),
+      h("div", { className: "field", role: "group", ariaLabel: "Models" }, "Models",
+        h("div", { className: "chips" }, models.map((box) => h("label", {}, box, box.value)))),
+      action("Run", "run", async () => {
         const { id } = await api(`${base}/evals`, {
           prompt: promptBox.value,
           dataset: dataBox.value,
@@ -398,21 +425,17 @@ async function prompts() {
         });
         show();
         return `Run ${id} started.`;
-      })));
-  } else evalCard.append(note("You need a prompt and a dataset. Datasets are added through the API, as the README shows."));
+      }));
+  } else evalCard.append(empty("You need a prompt and a dataset. Datasets are added through the API, as the README shows."));
   if (evals.length) {
     evalCard.append(table([
       ["Run", (e) => e.id],
       ["Prompt", (e) => `${e.prompt} ${e.versions.map((v) => `v${v}`).join(", ")}`],
       ["Dataset", (e) => e.dataset],
       ["Models", (e) => e.models.join(", "), "wrap"],
-      ["Status", (e) => h("span", { className: `state${{ running: " wait", failed: " bad" }[e.status] || ""}` }, e.status)],
+      ["Status", (e) => state({ running: "wait", failed: "problem" }[e.status] ?? "ok", e.status)],
       ["Started", (e) => when(e.created_at)],
-    ], evals, async (e, tr) => {
-      if (tr.nextSibling?.classList?.contains("detail")) return tr.nextSibling.remove();
-      const run = await api(`${base}/evals/${e.id}`);
-      tr.after(h("tr", { className: "detail" }, h("td", { colSpan: 6 }, evalResult(run))));
-    }));
+    ], evals, async (e) => evalResult(await api(`${base}/evals/${e.id}`))));
   }
   return [h("div", { className: "row" }, picker), evalCard, ...cards, editor];
 }
@@ -421,7 +444,7 @@ async function prompts() {
 
 async function experiments() {
   const picker = await teamPicker();
-  if (teamId === null) return [card("Experiments", note("Create a team first."))];
+  if (teamId === null) return [card("Experiments", empty("Create a team first."))];
   const base = `teams/${teamId}/experiments`;
   const { experiments } = await api(base);
   const running = experiments.some((e) => !e.ended_at);
@@ -433,23 +456,24 @@ async function experiments() {
   const percent = h("input", { type: "number", min: 1, max: 100, value: 50 });
   const start = card("New experiment",
     note("A/B gives some callers model B and the rest model A. Shadow sends everyone the normal answer, and only measures model B. The team pays for both. Requests that name a model do not take part."),
-    running ? note("Stop the running experiment to start another.") : h("div", { className: "row" }, kindLabel, aLabel, bLabel, h("label", {}, "Percent to model B", percent),
-      action("Start", async () => {
+    running ? empty("Stop the running experiment to start another.") : [
+      h("div", { className: "form" }, kindLabel, aLabel, bLabel, field("Percent to model B", percent)),
+      action("Start", "run", async () => {
         await api(base, { kind: kind.value, model_a: a.value, model_b: b.value, percent: Number(percent.value) });
         show();
-      })));
+      })]);
 
   const cards = experiments.map((e) => {
     const shadow = e.kind === "shadow";
     const few = e.results.length < 2 || e.results.some((r) => r.requests < 100);
-    return card(shadow ? `Shadow: ${e.model_b}` : `A/B: ${e.model_a} or ${e.model_b}`,
-      h("p", {}, h("span", { className: `state${e.ended_at ? " wait" : ""}` }, e.ended_at ? `ended ${when(e.ended_at)}` : "running"),
-        ` · started ${when(e.created_at)} · ${e.percent}% ${shadow ? "copied to" : "sent to"} model B `,
-        !e.ended_at && action("Stop", async () => {
+    const about = `Started ${when(e.created_at)}${e.ended_at ? `, ended ${when(e.ended_at)}` : ""}. ${e.percent}% ${shadow ? "copied to" : "sent to"} model B.`;
+    return h("section", { className: "card" },
+      head(shadow ? `Shadow: ${e.model_b}` : `A/B: ${e.model_a} or ${e.model_b}`, about,
+        e.ended_at ? state("wait", "ended") : h("div", { className: "row" }, state("ok", "running"), action("Stop", "stop", async () => {
           await api(`${base}/${e.id}/stop`, {});
           show();
-        })),
-      e.results.length === 0 ? note("No requests yet.") : table([
+        }))),
+      e.results.length === 0 ? empty("No requests yet.") : table([
         ["Variant", (r) => (r.variant === "b" ? `B: ${e.model_b}` : shadow ? "A: normal routing" : `A: ${e.model_a}`)],
         ["Requests", (r) => r.requests.toLocaleString(), "num"],
         ["Error rate", (r) => share(r.failed, r.requests - r.refused), "num"],
@@ -472,14 +496,14 @@ async function teams() {
   const limit = (v, unit) => (v === null ? "none" : `${v.toLocaleString()}${unit}`);
   const input = (label, props) => {
     const box = h("input", props);
-    return [h("label", {}, label, box), box];
+    return [field(label, box), box];
   };
   const [nameLabel, name] = input("Name", { required: true });
   const [rpmLabel, rpm] = input("Requests per minute", { type: "number", min: 1 });
   const [budgetLabel, budget] = input("Monthly budget in ₹", { type: "number", min: 0, step: "any" });
   const [topicsLabel, topics] = input("Blocked topics, with commas", {});
   const [policyLabel, policy] = select("Routing", [["cheapest", "Cheapest"], ["fastest", "Fastest"], ["best_quality", "Best quality"]], "cheapest");
-  const key = h("p", {});
+  const key = h("p", { className: "secret", hidden: true });
   return [
     card("Teams", table([
       ["Name", (t) => t.name],
@@ -490,8 +514,8 @@ async function teams() {
       ["Blocked topics", (t) => t.blocked_topics.join(", ") || "none", "wrap"],
       ["Cache", (t) => (t.cache_ttl_seconds ? `${t.cache_threshold.toFixed(2)} for ${t.cache_ttl_seconds / 60} min` : "off")],
     ], data.teams), note("Test teams made through /api/eval/team are not listed.")),
-    card("New team", h("div", { className: "row" }, nameLabel, policyLabel, rpmLabel, budgetLabel, topicsLabel),
-      h("p", {}), action("Create team", async () => {
+    card("New team", h("div", { className: "form" }, nameLabel, policyLabel, rpmLabel, budgetLabel, topicsLabel),
+      action("Create team", "plus", async () => {
         const created = await api("teams", {
           name: name.value,
           routing_policy: policy.value,
@@ -499,7 +523,8 @@ async function teams() {
           budget_inr: budget.value ? Number(budget.value) : null,
           blocked_topics: topics.value.split(",").map((t) => t.trim()).filter(Boolean),
         });
-        key.replaceChildren("API key, shown only once: ", h("code", {}, created.api_key));
+        key.replaceChildren("API key, shown only once", h("code", {}, created.api_key));
+        key.hidden = false;
       }), key),
   ];
 }
@@ -510,14 +535,15 @@ const chat = { session: null, turns: [] };
 
 async function agent() {
   const { orders } = await call("/api/agent/orders");
-  const box = h("input", { placeholder: "My biryani came cold. Order ORD-1001", size: 50, required: true });
-  const send = h("button", {}, "Send");
+  const box = h("input", { placeholder: "My biryani came cold. Order ORD-1001", required: true, ariaLabel: "Your message" });
+  const send = h("button", {}, icon("send"), "Send");
   const problem = h("span", { className: "error", role: "alert" });
   const log = h("div", { className: "chat" });
   const draw = () => log.replaceChildren(...chat.turns.flatMap((t) => [
     h("div", { className: "me" }, t.message),
     h("div", { className: "them" },
-      t.steps.map((x) => note(`${x.tool.replace("_", " ")} ${JSON.stringify(x.arguments)} → ${JSON.stringify(x.result)}`)),
+      t.steps.map((x) => h("div", { className: "step" }, state(x.result.error ? "refused" : "ok", x.tool.replace("_", " ")),
+        h("code", {}, `${JSON.stringify(x.arguments)} → ${JSON.stringify(x.result)}`))),
       h("p", {}, t.reply),
       h("div", { className: "note" }, "Model calls: ", t.model_calls.map((c, i) => [i ? ", " : "", h("a", {
         href: "#Requests",
@@ -526,11 +552,11 @@ async function agent() {
   ]));
   draw();
   const form = h("form", {
-    className: "row",
+    className: "row say",
     onsubmit: async (event) => {
       event.preventDefault();
       send.disabled = true;
-      send.textContent = "Thinking…";
+      send.lastChild.textContent = "Thinking…";
       problem.textContent = "";
       try {
         const message = box.value;
@@ -543,7 +569,7 @@ async function agent() {
         problem.textContent = error.message;
       }
       send.disabled = false;
-      send.textContent = "Send";
+      send.lastChild.textContent = "Send";
     },
   }, box, send, h("button", {
     type: "button", className: "quiet",
@@ -551,9 +577,9 @@ async function agent() {
       Object.assign(chat, { session: null, turns: [] });
       draw();
     },
-  }, "Start again"), problem);
+  }, icon("refresh"), "Start again"), problem);
   return [
-    card("Refund agent", note("Ask for a refund on one of the orders below. The rules are checked in code, not by the model."), log, form),
+    card("Chat", note("Ask for a refund on one of the orders below. The rules are checked in code, not by the model."), log, form),
     card("Mock orders", table([
       ["Order", (o) => o.id],
       ["Customer", (o) => o.customer],
@@ -568,7 +594,7 @@ async function agent() {
 
 const PAGES = { Overview: overview, Requests: requests, Prompts: prompts, Experiments: experiments, Teams: teams, "Refund agent": agent };
 const ABOUT = {
-  Overview: "Spend, speed and errors across every team",
+  Overview: "Health, speed and spend across every team",
   Requests: "Each request and every provider call behind it",
   Prompts: "Saved prompt versions and how they score",
   Experiments: "Two models compared on real traffic",

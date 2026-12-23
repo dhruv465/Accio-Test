@@ -52,6 +52,37 @@ async def test_metrics_tell_failures_from_refusals(http, redis, team: AdminTeam)
     assert len((await http.get(url, headers=ADMIN)).json()["traces"]) == 1
 
 
+async def test_provider_health(http, redis, team: AdminTeam):  # noqa: F811
+    async def groq() -> dict:
+        data = (await http.get("/api/admin/metrics?hours=1", headers=ADMIN)).json()
+        return next(p for p in data["providers"] if p["name"] == "groq")
+
+    hello = [{"role": "user", "content": "hello"}]
+    first = await team.ask(messages=hello)
+    await saved(redis, first.headers["x-request-id"])
+    before = await groq()
+    assert before["state"] == "working" and before["p50_ms"] > 0
+
+    # A chaos test and a mistake by the caller say nothing about the provider.
+    await http.post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {team.key}", "X-Tomato-Chaos": "fail-provider=groq"},
+        json={"model": "auto", "messages": hello},
+    )
+    fake_provider.modes["groq"] = "400"
+    last = await team.ask(messages=hello)
+    await saved(redis, last.headers["x-request-id"])
+    assert await groq() == before
+
+    fake_provider.modes["groq"] = "500"
+    last = await team.ask(messages=hello)
+    await saved(redis, last.headers["x-request-id"])
+    now = await groq()
+    assert now["failed"] > before["failed"] and now["state"] == "failing"
+    app.state.router.breakers["groq"].retry_at = 0.0
+    assert (await groq())["state"] == "paused"
+
+
 async def test_dashboard_files_are_served(http):
     assert (await http.get("/")).headers["location"] == "/dashboard/"
     assert "Tomato AI Platform" in (await http.get("/dashboard/")).text

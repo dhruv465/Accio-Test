@@ -135,6 +135,7 @@ Real tests showed that a model that thinks first can use up its token limit and 
 - **It is plain HTML and JavaScript served by the gateway**, with no framework and no build step. That keeps the small server free and the code short, but a larger team would outgrow it.
 - **Refusals are not errors.** A request stopped by a limit or a blocked topic is counted apart, because the gateway did its job. The error rate is failed requests divided by the rest.
 - **Percentiles are worked out from raw traces** on each view. This is exact, but it slows down with millions of rows. The next step would be totals saved per minute.
+- **Provider health comes from real calls.** The Overview shows if a provider's last call worked, if the circuit breaker has paused it, or if its spending limit is used up. Chaos tests, evals and mistakes by the caller are left out, because they say nothing about the provider.
 - **Two access tokens:** the admin one can change things, and the viewer one can only look.
 
 ## Backups

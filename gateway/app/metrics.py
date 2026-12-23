@@ -31,6 +31,8 @@ SUMMARY = """
     COALESCE(sum(t.prompt_tokens + t.completion_tokens), 0) AS tokens
 """
 
+CAP_MARGIN = 10_000  # micro-dollars. With less than a cent left, most calls are refused.
+
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(require_reader)])
 
 
@@ -43,7 +45,49 @@ async def metrics(request: Request, hours: Annotated[int, Query(ge=1, le=720)] =
         {"provider": name, "spent_usd": spent.get(name, 0) / 1e6, "cap_usd": cap.cap / 1e6}
         for name, cap in state.caps.items()
     ]
+    data["providers"] = await read_providers(state, hours, spent)
     return data
+
+
+async def read_providers(state, hours: int, spent: dict[str, int]) -> list[dict]:
+    """How each provider is doing. The state is right now; the numbers cover the whole period.
+
+    Left out: chaos tests, evals, shadow copies, and mistakes by the caller. None of them say
+    anything about the provider's health for real traffic.
+    """
+    rows = await state.teams.pool.fetch(
+        """SELECT c->>'provider' AS name, count(*) AS calls,
+                  count(*) FILTER (WHERE c->>'error' IS NOT NULL) AS failed,
+                  percentile_cont(0.5) WITHIN GROUP (ORDER BY (c->>'ms')::float8)
+                      FILTER (WHERE c->>'error' IS NULL) AS p50_ms,
+                  (array_agg(c->>'error' IS NULL ORDER BY t.created_at DESC, n DESC))[1] AS last_ok
+           FROM traces t, jsonb_array_elements(t.calls) WITH ORDINALITY AS x (c, n)
+           WHERE t.created_at > now() - make_interval(hours => $1)
+                 AND t.policy NOT IN ('eval', 'shadow')
+                 AND t.error_code IS DISTINCT FROM 'invalid_request'
+                 AND COALESCE(c->>'error', '') NOT LIKE '%chaos header'
+           GROUP BY 1""",
+        hours,
+    )
+    numbers = {row["name"]: dict(row) for row in rows}
+    unused = {"calls": 0, "failed": 0, "p50_ms": None, "last_ok": None}
+    providers = [
+        {**unused, **numbers.get(name, {}), "name": name} for name in state.router.providers
+    ]
+    for provider in providers:
+        provider["state"] = provider_state(state, provider, spent)
+    return providers
+
+
+def provider_state(state, provider: dict, spent: dict[str, int]) -> str:
+    name = provider["name"]
+    cap = state.caps.get(name)
+    if cap and cap.cap - spent.get(name, 0) < CAP_MARGIN:
+        return "spent"  # our own spending cap is used up
+    breaker = state.router.breakers.get(name)
+    if breaker and breaker.retry_at is not None:
+        return "paused"  # the circuit breaker is open
+    return {None: "unused", False: "failing", True: "working"}[provider["last_ok"]]
 
 
 async def read_metrics(pool: asyncpg.Pool, hours: int) -> dict:
@@ -122,6 +166,11 @@ async def read_traces(
         limit,
     )
     return [
-        {**row, "calls": json.loads(row["calls"]), "redactions": json.loads(row["redactions"])}
+        {
+            **row,
+            "calls": json.loads(row["calls"]),
+            "redactions": json.loads(row["redactions"]),
+            "refused": row["error_code"] in REFUSED,
+        }
         for row in rows
     ]

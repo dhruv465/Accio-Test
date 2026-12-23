@@ -8,7 +8,7 @@ export function h(tag, props = {}, ...children) {
     else el.setAttribute(key, value);
   }
   // Strings become text nodes, so names from the database can never run as HTML.
-  el.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
+  el.append(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false));
   return el;
 }
 
@@ -122,11 +122,11 @@ export function columnChart({ times, parts, timeLabel }) {
     h("div", { className: "ends" }, [0, Math.floor(times.length / 2), times.length - 1].map((i) => h("span", {}, timeLabel(times[i])))));
 }
 
-// The line on the plate. It only goes up, because it adds up what was spent.
+// Spend adding up. It only goes up, because it adds up what was spent.
 export function totalLine({ times, values, format, timeLabel }) {
   const [W, H] = [600, 120];
   const max = values.at(-1) || 1;
-  const x = (i) => 28 + ((W - 56) * i) / (values.length - 1);
+  const x = (i) => 6 + ((W - 14) * i) / (values.length - 1);
   const y = (v) => H - 18 - ((H - 32) * v) / max;
   const path = values.map((v, i) => (i ? `H${x(i)}V${y(v)}` : `M${x(0)},${y(v)}`)).join("");
   const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none", role: "img", "aria-label": "Spend adding up over time" },

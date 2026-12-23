@@ -70,6 +70,7 @@ async def lifespan(app: FastAPI):
             for name, cfg in settings.providers.items()
         }
         app.state.settings = settings
+        app.state.redis = redis
         app.state.teams = TeamStore(pool)
         app.state.router = Router(providers, settings.models)
         app.state.traces = TraceQueue(redis)

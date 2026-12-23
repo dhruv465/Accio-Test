@@ -138,7 +138,8 @@ Real tests showed that a model that thinks first can use up its token limit and 
 - **Refusals are not errors.** A request stopped by a limit or a blocked topic is counted apart, because the gateway did its job. The error rate is failed requests divided by the rest.
 - **Percentiles are worked out from raw traces** on each view. This is exact, but it slows down with millions of rows. The next step would be totals saved per minute.
 - **Provider health comes from real calls.** The Overview shows if a provider's last call worked, if the circuit breaker has paused it, or if its spending limit is used up. Chaos tests, evals and mistakes by the caller are left out, because they say nothing about the provider.
-- **Two access tokens:** the admin one can change things, and the viewer one can only look.
+- **Two access tokens:** the admin one can change everything. The viewer one is public: it can look, and it can change only the `playground` team, so that visitors can try prompts and evals. That team spends at most ₹100 a month, and the viewer token can make at most 500 changes a day.
+- **Settings and keys apply from the next request.** The gateway remembers a key for 30 seconds, and a change on the admin screens clears that memory.
 
 ## Backups
 

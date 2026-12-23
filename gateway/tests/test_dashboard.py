@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 from app.main import app
 
 from . import fake_provider
@@ -87,3 +89,61 @@ async def test_dashboard_files_are_served(http):
     assert (await http.get("/")).headers["location"] == "/dashboard/"
     assert "Tomato AI Platform" in (await http.get("/dashboard/")).text
     assert (await http.get("/dashboard/app.js")).status_code == 200
+
+
+async def test_viewer_can_change_only_the_playground(http, team: AdminTeam):  # noqa: F811
+    async def post(path: str, body: dict):
+        return await http.post(f"/api/admin/teams/{path}", headers=VIEWER, json=body)
+
+    playground = (await http.get("/api/admin/me", headers=VIEWER)).json()["playground"]
+    assert (await post(f"{team.id}/keys", {})).status_code == 403
+    assert (await post(f"{team.id}/prompts", {})).status_code == 403
+    assert (await post(str(playground), {"budget_inr": 101})).status_code == 400
+    assert (await post(str(playground), {"budget_inr": None})).status_code == 400
+    assert (await post(str(playground), {"budget_inr": 50, "rpm": 30})).status_code == 200
+
+    key = (await post(f"{playground}/keys", {})).json()["api_key"]
+    run = {"prompt": "is-refund", "dataset": "refund-messages", "versions": [1, 2]}
+    run["models"] = [m.name for m in app.state.settings.models[:2]]
+    assert (await post(f"{playground}/evals", run)).status_code == 200
+    promoted = await post(f"{playground}/prompts/is-refund/promote", {"version": 2})
+    assert promoted.json() == {"name": "is-refund", "live_version": 2}
+    answer = await http.post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {key}"},
+        json={"prompt": {"name": "is-refund", "variables": {"text": "hi"}}},
+    )
+    assert answer.status_code == 200
+
+    await app.state.redis.incrby(f"playground:{datetime.now(UTC):%Y-%m-%d}", 500)
+    assert (await post(f"{playground}/keys", {})).status_code == 429
+    await app.state.redis.delete(f"playground:{datetime.now(UTC):%Y-%m-%d}")
+
+
+async def test_team_settings_and_keys_apply_at_once(http, team: AdminTeam):  # noqa: F811
+    hello = [{"role": "user", "content": "hello"}]
+    assert (await team.ask(messages=hello)).status_code == 200
+    base = f"/api/admin/teams/{team.id}"
+
+    async def change(**settings):
+        return await http.post(base, headers=ADMIN, json=settings)
+
+    assert (await change(budget_inr=0)).status_code == 200
+    assert (await team.ask(messages=hello)).status_code == 429
+    assert (await change(budget_inr=None, blocked_topics=["hello"])).status_code == 200
+    assert (await team.ask(messages=hello)).json()["error"]["code"] == "blocked_topic"
+    assert (await change(blocked_topics=[])).status_code == 200
+
+    (key,) = (await http.get(f"{base}/keys", headers=ADMIN)).json()["keys"]
+    second = (await http.post(f"{base}/keys", headers=ADMIN, json={})).json()["api_key"]
+    assert (await http.post(f"{base}/keys/{key['id']}/revoke", headers=ADMIN)).status_code == 200
+    assert (await http.post(f"{base}/keys/{key['id']}/revoke", headers=ADMIN)).status_code == 404
+    assert (await team.ask(messages=hello)).status_code == 401
+    team.key = second
+    assert (await team.ask(messages=hello)).status_code == 200
+
+    assert (await change()).status_code == 400
+    assert (await change(rpm=0)).status_code == 400
+    assert (await change(routing_policy="random")).status_code == 400
+    missing = await http.post("/api/admin/teams/999999", headers=ADMIN, json={"rpm": 5})
+    assert missing.status_code == 404

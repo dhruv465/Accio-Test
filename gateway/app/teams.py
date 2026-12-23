@@ -40,6 +40,18 @@ def to_team(row: asyncpg.Record) -> Team:
     return Team(**values)
 
 
+def no_team() -> GatewayError:
+    return GatewayError(404, "No team with this id.", "invalid_request_error", "not_found")
+
+
+def to_columns(settings: dict) -> list:
+    """Money is stored exactly, so it cannot be a float."""
+    return [
+        Decimal(str(v)) if name == "budget_inr" and v is not None else v
+        for name, v in settings.items()
+    ]
+
+
 def hash_key(api_key: str) -> str:
     # Keys are long and random, so a fast hash is safe here (unlike for passwords).
     return hashlib.sha256(api_key.encode()).hexdigest()
@@ -48,7 +60,8 @@ def hash_key(api_key: str) -> str:
 class TeamStore:
     def __init__(self, pool: asyncpg.Pool):
         self.pool = pool
-        # Saves a database trip per request. A revoked key works for up to CACHE_SECONDS more.
+        # Saves a database trip per request. Changes made here empty it, so they apply at once.
+        # The refund agent changes its own key from another process: that takes CACHE_SECONDS.
         self.cache: dict[str, tuple[float, Team]] = {}
 
     async def authenticate(self, authorization: str | None) -> Team:
@@ -80,7 +93,7 @@ class TeamStore:
             f"SELECT 0 AS key_id, {TEAM_COLUMNS} FROM teams t WHERE t.id = $1", team_id
         )
         if row is None:
-            raise GatewayError(404, "No team with this id.", "invalid_request_error", "not_found")
+            raise no_team()
         return to_team(row)
 
     async def create(self, **settings) -> tuple[int, str]:
@@ -91,10 +104,7 @@ class TeamStore:
         async with self.pool.acquire() as conn, conn.transaction():
             team_id = await conn.fetchval(
                 f"INSERT INTO teams ({columns}) VALUES ({values}) RETURNING id",
-                *[
-                    Decimal(str(v)) if name == "budget_inr" and v is not None else v
-                    for name, v in settings.items()
-                ],
+                *to_columns(settings),
             )
             api_key = await self.add_key(team_id, conn)
         return team_id, api_key
@@ -108,3 +118,23 @@ class TeamStore:
             api_key[:8],
         )
         return api_key
+
+    async def change(self, team_id: int, settings: dict) -> None:
+        # As above, the column names come from our own code.
+        columns = ", ".join(f"{name} = ${i}" for i, name in enumerate(settings, 2))
+        changed = await self.pool.fetchval(
+            f"UPDATE teams SET {columns} WHERE id = $1 RETURNING id", team_id, *to_columns(settings)
+        )
+        if changed is None:
+            raise no_team()
+        self.cache.clear()
+
+    async def revoke_key(self, team_id: int, key_id: int) -> bool:
+        revoked = await self.pool.fetchval(
+            """UPDATE api_keys SET revoked_at = now()
+               WHERE id = $1 AND team_id = $2 AND revoked_at IS NULL RETURNING id""",
+            key_id,
+            team_id,
+        )
+        self.cache.clear()
+        return revoked is not None

@@ -2,7 +2,9 @@ import { colored, columnChart, h, lineChart, totalLine } from "./charts.js";
 import { icon } from "./icons.js";
 
 const $ = (id) => document.getElementById(id);
-let me = { can_edit: false, models: [] };
+let me = { can_edit: false, playground: null, models: [] };
+// The view-only login may change one team, the playground.
+const mayChange = (team) => me.can_edit || (team !== null && team === me.playground);
 
 // ---- Talking to the gateway ----
 
@@ -67,12 +69,12 @@ function select(label, options, value, onchange) {
 }
 
 // A button that shows what went wrong beside it.
-function action(text, name, run) {
+function action(text, name, run, team = teamId) {
   const message = h("span", { role: "status" });
   const button = h("button", {
     type: "button",
-    disabled: !me.can_edit,
-    title: me.can_edit ? "" : "This login can only look",
+    disabled: !mayChange(team),
+    title: mayChange(team) ? "" : "This login can only change the playground team",
     onclick: async () => {
       button.disabled = true;
       message.className = "note";
@@ -330,7 +332,7 @@ let teamId = null;
 
 async function teamPicker() {
   const { teams } = await api("teams");
-  if (!teams.some((t) => t.id === teamId)) teamId = teams[0]?.id ?? null;
+  if (!teams.some((t) => t.id === teamId)) teamId = teams.find((t) => t.id === me.playground && !me.can_edit)?.id ?? teams[0]?.id ?? null;
   const [picker] = select("Team", teams.map((t) => [t.id, t.name]), teamId, (v) => {
     teamId = Number(v);
     show();
@@ -491,46 +493,85 @@ async function experiments() {
 
 // ---- Teams ----
 
+// The settings of a team, for a new one or an existing one.
+function teamForm(t = {}) {
+  const box = (value, props) => h("input", { value: value ?? "", ...props });
+  const [policyLabel, policy] = select("Routing", [["cheapest", "Cheapest"], ["fastest", "Fastest"], ["best_quality", "Best quality"]], t.routing_policy ?? "cheapest");
+  const rpm = box(t.rpm, { type: "number", min: 1 });
+  const budget = box(t.budget_inr, { type: "number", min: 0, step: "any" });
+  const tokens = box(t.token_budget, { type: "number", min: 0 });
+  const topics = box(t.blocked_topics?.join(", "));
+  const people = h("input", { type: "checkbox", checked: Boolean(t.hide_people) });
+  const optional = (input) => (input.value ? Number(input.value) : null);
+  return {
+    fields: [policyLabel, field("Requests per minute, per key", rpm), field("Monthly budget in ₹", budget), field("Monthly token budget", tokens), field("Blocked topics, with commas", topics)],
+    people: [
+      h("div", { className: "chips" }, h("label", {}, people, "Hide names and postal addresses")),
+      note("Phone numbers, emails, Aadhaar and PAN are always hidden. Hiding names too means the assistant cannot use the customer's name. An empty limit means no limit."),
+    ],
+    read: () => ({
+      routing_policy: policy.value,
+      rpm: optional(rpm),
+      budget_inr: optional(budget),
+      token_budget: optional(tokens),
+      blocked_topics: topics.value.split(",").map((x) => x.trim()).filter(Boolean),
+      hide_people: people.checked,
+    }),
+  };
+}
+
+const newKey = () => h("p", { className: "secret", hidden: true });
+function showKey(place, key) {
+  place.replaceChildren("API key, shown only once", h("code", {}, key));
+  place.hidden = false;
+}
+
+async function teamDetails(t) {
+  const form = teamForm(t);
+  const place = newKey();
+  const keys = h("div");
+  const draw = async () => keys.replaceChildren(table([
+    ["Key", (k) => `${k.key_prefix}…`],
+    ["Made", (k) => when(k.created_at)],
+    ["", (k) => (k.revoked_at ? state("wait", `revoked ${when(k.revoked_at)}`) : action("Revoke", "stop", async () => {
+      await api(`teams/${t.id}/keys/${k.id}/revoke`, {});
+      await draw();
+    }, t.id))],
+  ], (await api(`teams/${t.id}/keys`)).keys));
+  await draw();
+  return h("div", { className: "inset settings" },
+    h("div", { className: "form" }, form.fields), form.people,
+    action("Save settings", "ok", async () => {
+      await api(`teams/${t.id}`, form.read());
+      return "Saved. The next request uses these settings.";
+    }, t.id),
+    keys, action("Add a key", "plus", async () => {
+      showKey(place, (await api(`teams/${t.id}/keys`, {})).api_key);
+      await draw();
+    }, t.id), place);
+}
+
 async function teams() {
   const data = await api("teams");
-  const limit = (v, unit) => (v === null ? "none" : `${v.toLocaleString()}${unit}`);
-  const input = (label, props) => {
-    const box = h("input", props);
-    return [field(label, box), box];
-  };
-  const [nameLabel, name] = input("Name", { required: true });
-  const [rpmLabel, rpm] = input("Requests per minute", { type: "number", min: 1 });
-  const [budgetLabel, budget] = input("Monthly budget in ₹", { type: "number", min: 0, step: "any" });
-  const [topicsLabel, topics] = input("Blocked topics, with commas", {});
-  const [policyLabel, policy] = select("Routing", [["cheapest", "Cheapest"], ["fastest", "Fastest"], ["best_quality", "Best quality"]], "cheapest");
-  const people = h("input", { type: "checkbox" });
-  const key = h("p", { className: "secret", hidden: true });
+  const limit = (v) => (v === null ? "none" : v.toLocaleString());
+  const name = h("input", { required: true });
+  const form = teamForm();
+  const place = newKey();
   return [
-    card("Teams", table([
+    card("Teams", note("Open a team to change its settings and keys."), table([
       ["Name", (t) => t.name],
       ["Routing", (t) => t.routing_policy.replace("_", " ")],
-      ["Requests per minute", (t) => limit(t.rpm, ""), "num"],
+      ["Requests per minute", (t) => limit(t.rpm), "num"],
       ["Monthly budget", (t) => (t.budget_inr === null ? "none" : inr(t.budget_inr)), "num"],
-      ["Token budget", (t) => limit(t.token_budget, ""), "num"],
+      ["Token budget", (t) => limit(t.token_budget), "num"],
       ["Blocked topics", (t) => t.blocked_topics.join(", ") || "none", "wrap"],
-      ["Names and addresses", (t) => (t.hide_people ? "hidden" : "kept")],
+      ["Names", (t) => (t.hide_people ? "hidden" : "kept")],
       ["Cache", (t) => (t.cache_ttl_seconds ? `${t.cache_threshold.toFixed(2)} for ${t.cache_ttl_seconds / 60} min` : "off")],
-    ], data.teams), note("Test teams made through /api/eval/team are not listed.")),
-    card("New team", h("div", { className: "form" }, nameLabel, policyLabel, rpmLabel, budgetLabel, topicsLabel),
-      h("div", { className: "chips" }, h("label", {}, people, "Hide names and postal addresses")),
-      note("Phone numbers, emails, Aadhaar and PAN are always hidden. Hiding names too means the assistant cannot use the customer's name."),
+    ], data.teams, teamDetails), note("Test teams made through /api/eval/team are not listed.")),
+    card("New team", h("div", { className: "form" }, field("Name", name), form.fields), form.people,
       action("Create team", "plus", async () => {
-        const created = await api("teams", {
-          name: name.value,
-          routing_policy: policy.value,
-          rpm: rpm.value ? Number(rpm.value) : null,
-          budget_inr: budget.value ? Number(budget.value) : null,
-          blocked_topics: topics.value.split(",").map((t) => t.trim()).filter(Boolean),
-          hide_people: people.checked,
-        });
-        key.replaceChildren("API key, shown only once", h("code", {}, created.api_key));
-        key.hidden = false;
-      }), key),
+        showKey(place, (await api("teams", { name: name.value, ...form.read() })).api_key);
+      }, null), place),
   ];
 }
 
@@ -652,7 +693,7 @@ async function start() {
   }
   $("login").hidden = true;
   $("app").hidden = false;
-  $("who").replaceChildren(h("b", {}, me.can_edit ? "Admin" : "View only"), me.can_edit ? "Can change everything" : "Can look at everything");
+  $("who").replaceChildren(h("b", {}, me.can_edit ? "Admin" : "Visitor"), me.can_edit ? "Can change everything" : "Can look at everything, and change the playground team");
   show();
 }
 

@@ -36,9 +36,13 @@ def plan_route(models: list[Model], requested: str, policy: str) -> list[Model]:
 
 
 def parse_chaos(header: str | None) -> set[str]:
-    """Read 'fail-provider=<name>' from the X-Tomato-Chaos header."""
-    key, _, name = (header or "").partition("=")
-    return {name.strip().lower()} if key.strip().lower() == "fail-provider" else set()
+    """Read 'fail-provider=<name>' from the X-Tomato-Chaos header. Several names need commas."""
+    key, _, names = (header or "").partition("=")
+    return (
+        {name.strip().lower() for name in names.split(",")}
+        if key.strip().lower() == "fail-provider"
+        else set()
+    )
 
 
 class Router:

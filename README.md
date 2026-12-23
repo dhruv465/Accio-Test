@@ -4,7 +4,7 @@ An OpenAI-compatible LLM gateway for Tomato's product teams. Built for India AI 
 
 **Live:** https://16-4-95-30.sslip.io. It runs with Docker Compose on one AWS EC2 server in Mumbai.
 
-**Test login for the dashboard:** use the access token `tomato-viewer`. It can look at everything but change nothing. For an API key, call `POST /api/eval/team` as shown below.
+**Test login for the dashboard:** use the access token `tomato-viewer`. It can look at everything, and it can change one team, `playground`: edit its settings, add a key, save and promote prompts, run an eval, or start an experiment. That team has a small budget. For an API key, call `POST /api/eval/team` as shown below.
 
 ## Feature status
 
@@ -18,10 +18,12 @@ An OpenAI-compatible LLM gateway for Tomato's product teams. Built for India AI 
 | M6 Prompt registry and evals | Built, tested with real and fake providers: versions with variables, datasets with three graders, versions compared across models on accuracy, latency and cost, promote or roll back with one click or call |
 | M7 Observability | Built: every request is traced, and the dashboard shows p50 and p95 latency, error rate, spend by team, cache hit rate and each provider call |
 | M8 Refund agent | Built, tested with real and fake providers: looks up mock orders and issues refunds, with every model call going through the gateway and traced |
+| G1 Admin screens | Built: create teams, change their budgets, limits, routing and rules, and add or revoke keys. Changes apply from the next request |
+| G2 Load test | Done: 21 to 48 ms added at p95 with 50 streams. See [Load test](#load-test) |
 | Bonus: MCP server | Built: an AI assistant can ask about spend, speed, failed requests and prompt versions, at `/mcp` |
 | Bonus: Hindi personal details | Built: Hindi digits, and numbers written as words in Hindi, Hinglish or English, such as "nau aath saat" |
 | Bonus: A/B routing | Built: splits a team's traffic between two models and compares error rate, latency, cost and ratings while it runs |
-| Bonus: shadow traffic | Built: copies a share of requests to another model in the background, and reports its speed, cost, failures and how similar its answers are |
+| G3 Shadow traffic | Built: copies a share of requests to another model in the background, and reports its speed, cost, failures and how similar its answers are |
 
 ## Run it
 
@@ -98,6 +100,14 @@ claude mcp add --transport http tomato https://16-4-95-30.sslip.io/mcp --header 
 ```
 
 Then ask something like "Which team spent the most today, and why did its last request fail?"
+
+## Check a running gateway
+
+This tries every feature above on a live link, the way a visitor would. It needs only Python, and makes about 60 small model calls.
+
+```sh
+python3 scripts/check_live.py https://16-4-95-30.sslip.io
+```
 
 ## Run the tests
 
@@ -185,3 +195,4 @@ In the first seconds of every minute, AWS gave up to 65% of that server's proces
 | 23 Dec 2026 | Claude Code added the daily database backup | A backup made on the live server was restored into an empty database, and all 16 tables had the same number of rows |
 | 23 Dec 2026 | Claude Code added hiding of names and postal addresses as a team setting | 42 examples in English, Hinglish and Hindi, half of them ordinary text that must stay, and a speed check on very long text. A faster way to read provider streams was measured too and left out, because it made no clear difference |
 | 23 Dec 2026 | Claude Code moved the live link to a faster server after the speed target was missed on the small one | The same load test, six times with 50 streams and once with 100. Every run is in the table above |
+| 23 Dec 2026 | Claude Code compared the build with the brief line by line. It added settings and key management to the admin screens, and a playground team that the public login may change | Tests that the public login can change nothing else, and `scripts/check_live.py` against the live link |

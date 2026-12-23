@@ -2,6 +2,7 @@
 
 import json
 import secrets
+from datetime import UTC, datetime
 
 import asyncpg
 from fastapi import APIRouter, Depends, Request
@@ -11,6 +12,9 @@ from .prompts import check_messages, render
 from .routing import POLICIES
 
 MAX_ITEMS = 200
+PLAYGROUND = "playground"
+PLAYGROUND_MAX_INR = 100
+PLAYGROUND_WRITES = 500  # per day
 
 
 def has_token(request: Request, token: str) -> bool:
@@ -30,10 +34,26 @@ def is_admin(request: Request) -> bool:
     return False
 
 
-def require_reader(request: Request) -> None:
-    """The admin token can do everything. The viewer token can only look."""
-    if not is_admin(request) and request.method != "GET":
-        raise GatewayError(403, "This login can only look.", "permission_error", "read_only")
+async def require_reader(request: Request) -> None:
+    """The admin token can do everything. The viewer token can look, and can change one team."""
+    if is_admin(request) or request.method == "GET":
+        return
+    state = request.app.state
+    playground = await playground_id(state.teams.pool)
+    if playground is None or request.path_params.get("team_id") != str(playground):
+        raise GatewayError(
+            403, "This login can only change the playground team.", "permission_error", "read_only"
+        )
+    # The viewer token is public, so there is a limit on how much anyone can write with it.
+    key = f"playground:{datetime.now(UTC):%Y-%m-%d}"
+    writes = await state.redis.incr(key)
+    await state.redis.expire(key, 86400)
+    if writes > PLAYGROUND_WRITES:
+        raise GatewayError(429, "Too many changes today.", "rate_limit_error", "read_only")
+
+
+async def playground_id(pool: asyncpg.Pool) -> int | None:
+    return await pool.fetchval("SELECT id FROM teams WHERE name = $1", PLAYGROUND)
 
 
 def not_found(message: str) -> GatewayError:
@@ -72,6 +92,7 @@ async def me(request: Request) -> dict:
     settings = request.app.state.settings
     return {
         "can_edit": has_token(request, settings.admin_token),
+        "playground": await playground_id(request.app.state.teams.pool),
         "models": [m.name for m in settings.models],
     }
 
@@ -86,33 +107,80 @@ async def list_teams(request: Request) -> dict:
     return {"teams": [dict(row) for row in rows]}
 
 
+def read_settings(body: dict) -> dict:
+    """The team settings that are in the body, checked."""
+    given = {}
+    if "routing_policy" in body:
+        if body["routing_policy"] not in POLICIES:
+            raise bad_request(f"'routing_policy' must be one of: {', '.join(POLICIES)}.")
+        given["routing_policy"] = body["routing_policy"]
+    if "rpm" in body:
+        given["rpm"] = number(body, "rpm")
+        if given["rpm"] == 0:
+            raise bad_request("'rpm' must be at least 1.")
+    if "budget_inr" in body:
+        given["budget_inr"] = number(body, "budget_inr", (int, float))
+    if "token_budget" in body:
+        given["token_budget"] = number(body, "token_budget")
+    if "blocked_topics" in body:
+        topics = body["blocked_topics"] or []
+        if not isinstance(topics, list) or not all(isinstance(t, str) for t in topics):
+            raise bad_request("'blocked_topics' must be a list of strings.")
+        given["blocked_topics"] = topics
+    if "hide_people" in body:
+        if not isinstance(body["hide_people"], bool):
+            raise bad_request("'hide_people' must be true or false.")
+        given["hide_people"] = body["hide_people"]
+    return given
+
+
 @router.post("/teams")
 async def create_team(request: Request) -> dict:
     body = await read_json(request)
-    policy = body.get("routing_policy", "cheapest")
-    if policy not in POLICIES:
-        raise bad_request(f"'routing_policy' must be one of: {', '.join(POLICIES)}.")
-    rpm = number(body, "rpm")
-    if rpm == 0:
-        raise bad_request("'rpm' must be at least 1.")
-    topics = body.get("blocked_topics") or []
-    if not isinstance(topics, list) or not all(isinstance(t, str) for t in topics):
-        raise bad_request("'blocked_topics' must be a list of strings.")
-    if not isinstance(body.get("hide_people", False), bool):
-        raise bad_request("'hide_people' must be true or false.")
+    name = text(body, "name")
     try:
-        team_id, api_key = await request.app.state.teams.create(
-            name=text(body, "name"),
-            routing_policy=policy,
-            rpm=rpm,
-            budget_inr=number(body, "budget_inr", (int, float)),
-            token_budget=number(body, "token_budget"),
-            blocked_topics=topics,
-            hide_people=body.get("hide_people", False),
-        )
+        team_id, api_key = await request.app.state.teams.create(name=name, **read_settings(body))
     except asyncpg.UniqueViolationError:
         raise bad_request("A team with this name already exists.") from None
     return {"id": team_id, "api_key": api_key}
+
+
+@router.post("/teams/{team_id}")
+async def change_team(request: Request, team_id: int) -> dict:
+    """Changes only the settings in the body. They apply from the next request."""
+    given = read_settings(await read_json(request))
+    if not given:
+        raise bad_request("There is nothing to change.")
+    if not is_admin(request) and "budget_inr" in given:
+        budget = given["budget_inr"]
+        if budget is None or budget > PLAYGROUND_MAX_INR:
+            raise bad_request(f"The playground's budget can be at most ₹{PLAYGROUND_MAX_INR}.")
+    await request.app.state.teams.change(team_id, given)
+    return {"id": team_id}
+
+
+@router.get("/teams/{team_id}/keys")
+async def list_keys(request: Request, team_id: int) -> dict:
+    rows = await request.app.state.teams.pool.fetch(
+        """SELECT id, key_prefix, created_at, revoked_at FROM api_keys
+           WHERE team_id = $1 ORDER BY id DESC LIMIT 50""",
+        team_id,
+    )
+    return {"keys": [dict(row) for row in rows]}
+
+
+@router.post("/teams/{team_id}/keys")
+async def add_key(request: Request, team_id: int) -> dict:
+    teams = request.app.state.teams
+    await teams.get(team_id)
+    return {"api_key": await teams.add_key(team_id)}
+
+
+@router.post("/teams/{team_id}/keys/{key_id}/revoke")
+async def revoke_key(request: Request, team_id: int, key_id: int) -> dict:
+    if not await request.app.state.teams.revoke_key(team_id, key_id):
+        raise not_found("This team has no working key with this id.")
+    return {"id": key_id}
 
 
 @router.get("/teams/{team_id}/prompts")

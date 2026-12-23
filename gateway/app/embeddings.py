@@ -5,12 +5,16 @@ takes a few milliseconds instead of a network call.
 """
 
 import asyncio
+import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
-import onnxruntime
 from tokenizers import Tokenizer
+
+# ONNX Runtime sends usage data to Microsoft unless this is set before it is loaded.
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
+import onnxruntime
 
 MAX_TOKENS = 128  # longer text takes too long, and one vector describes it poorly
 

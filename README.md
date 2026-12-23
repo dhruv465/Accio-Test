@@ -11,7 +11,7 @@ An OpenAI-compatible LLM gateway for Tomato's product teams. Built for India AI 
 | M1 Gateway: streaming, tool calls, several providers, per-team keys | Built, tested against fake providers |
 | M2 Routing and resilience | Built, tested against fake providers: three policies, retries with backoff, fallback, circuit breaker and the chaos header |
 | M3 Budgets and rate limits | Built, tested against fake providers: requests per minute per key, monthly rupee and token budgets per team, clear 429 errors |
-| M4 Semantic cache | Not started |
+| M4 Semantic cache | Built, tested against fake providers: a local embedding model, a threshold and expiry time per team, answers never shared between teams. Hits and misses are recorded per request; the hit rate will show on the dashboard |
 | M5 Guardrails | Built, tested against fake providers: phone, email, Aadhaar and PAN hidden before the provider and the traces, blocked topics per team, JSON schema check with one repair try |
 | M6 Prompt registry and evals | Not started |
 | M7 Observability | Partly built: every request is traced through a queue into Postgres. No dashboard yet |
@@ -44,6 +44,8 @@ curl -N localhost:8000/v1/chat/completions \
 
 Add `-H "X-Tomato-Chaos: fail-provider=gemini"` to see fallback. The `X-Tomato-Provider` and `X-Tomato-Attempts` response headers show who answered.
 
+Ask the same thing in other words to see the cache: `X-Tomato-Cache` says `hit`, `miss` or `skip`. Send `X-Tomato-Cache: skip` to force a new answer. `POST /api/eval/team` also accepts `cache_threshold` (0 to 1) and `cache_ttl_seconds` (0 turns the cache off).
+
 ## Run the tests
 
 The tests need two local services:
@@ -52,7 +54,9 @@ The tests need two local services:
 - Redis. The tests clear database 15 on `127.0.0.1:6379`; set `TEST_REDIS_URL` to use another.
 
 ```sh
-cd gateway && uv sync && uv run pytest
+cd gateway && uv sync
+uv run python get_model.py ../model   # once: the embedding model for the cache, 80 MB
+uv run pytest
 ```
 
 ## AI usage log
@@ -65,3 +69,4 @@ cd gateway && uv sync && uv run pytest
 | 23 Dec 2026 | Claude Code added rate limits, budgets and usage accounting | Automated tests with 30 to 40 parallel requests, failed requests, abandoned holds and Redis being down |
 | 23 Dec 2026 | Claude Code deployed the stack to AWS, and fixed a false timeout in the trace worker found there | Checks against the live link, a server reboot, and a new test that fails without the fix |
 | 23 Dec 2026 | Claude Code added the guardrails | Automated tests with order IDs that look like phone numbers, paraphrased topics, and bad JSON in plain and streamed replies |
+| 23 Dec 2026 | Claude Code added the semantic cache | Measured similarity on 19 question pairs. Opposite questions scored up to 0.99, so it added word checks, tested on 10 such pairs |

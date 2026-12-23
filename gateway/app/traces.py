@@ -43,7 +43,7 @@ class Trace:
     latency_ms: float = 0.0
     first_token_ms: float | None = None
     fell_back: bool = False
-    cache_hit: bool = False
+    cache_hit: bool | None = None  # None: the cache was not used
     redactions: dict[str, int] = field(default_factory=dict)
     calls: list[dict] = field(default_factory=list)
     guard_calls: list[dict] = field(default_factory=list)  # topic checks and JSON repairs

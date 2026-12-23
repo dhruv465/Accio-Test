@@ -18,17 +18,22 @@ flowchart LR
 
 1. `teams.py` hashes the bearer key and finds the team. The result is cached for 30 seconds.
 2. `main.py` checks the few fields the gateway relies on. Other fields pass through unchanged.
-3. `limits.py` checks the rate limit and budgets, and holds an estimated cost.
-4. `routing.py` orders the models. A known model name goes first; otherwise the team's policy decides.
-5. `providers.py` calls the provider. On failure, the router retries once or tries the next model.
-6. The reply goes back in OpenAI format, as JSON or as a stream.
-7. The real cost replaces the hold, and `traces.py` queues a trace. Both happen in the background, so the request is finished here.
-8. In the background, traces move to a Redis stream. `trace_worker.py` saves them to Postgres in batches.
+3. `pii.py` hides personal details.
+4. `limits.py` checks the rate limit and budgets, and holds an estimated cost.
+5. `topics.py` refuses blocked words. Then `cache.py` looks for an earlier answer, and a match ends the request here.
+6. For a team with blocked topics, a model checks the question.
+7. `routing.py` orders the models. A known model name goes first; otherwise the team's policy decides.
+8. `providers.py` calls the provider. On failure, the router retries once or tries the next model.
+9. If the caller gave a JSON schema, `json_output.py` checks the reply.
+10. The reply goes back in OpenAI format, as JSON or as a stream.
+11. The real cost replaces the hold, and `traces.py` queues a trace. Both happen in the background, so the request is finished here.
+12. In the background, traces move to a Redis stream. `trace_worker.py` saves them to Postgres in batches.
 
 ## Data model
 
-- `teams`: name, routing policy, requests per minute, rupee and token budgets, blocked topics.
+- `teams`: name, routing policy, requests per minute, rupee and token budgets, cache threshold and expiry, blocked topics.
 - `api_keys`: belongs to a team. Holds a SHA-256 hash and a short prefix, never the key itself.
+- `cache_entries`: a question, its vector and the answer, for one team. Expired rows are deleted every 5 minutes.
 - `traces`: one row per request, with provider, tokens, rupee cost, latency and every provider call. It never holds prompt or reply text.
 
 ## Decisions and trade-offs
@@ -76,6 +81,16 @@ flowchart LR
 - **JSON replies** are checked against the caller's schema. A bad reply goes back to the same model once, with the errors. A second bad reply is a 422 error.
 - **A streamed JSON reply is held back until it passes**, so the caller waits longer for the first token.
 - **Teams pay for these extra calls.** They count towards the budget and show in the trace.
+
+## Semantic cache
+
+- **Similarity alone gives wrong answers.** With our embedding model, "Convert Celsius to Fahrenheit" and "Convert Fahrenheit to Celsius" score 0.99, while "How do I get a refund?" and "How can I get my money back?" score 0.73. No threshold separates them.
+- **So a match must also pass word checks:** the same numbers, names, negations, opposites (open and closed, before and after) and word order. This misses some good matches. A missed match costs a little money, and a wrong answer costs trust.
+- **Everything else must be identical:** the team, model, system prompt, earlier messages, settings and blocked topics. Only the last question may differ.
+- **Never cached:** requests with tools, hidden personal details or a chaos header, questions over 128 tokens, and answers that were cut off.
+- **The embedding model runs inside the gateway** (all-MiniLM-L6-v2, 80 MB). It took about 2 ms for a short question on a development machine, and needs no network call. It is trained mostly on English, so Hindi questions will match less often.
+- **The search compares every stored answer** for the same team and context, which an index keeps to a short list. A team with very many different questions would need an approximate vector index.
+- **A hit still counts towards requests per minute**, but costs no money and reports zero tokens.
 
 ## Tracing trade-offs
 

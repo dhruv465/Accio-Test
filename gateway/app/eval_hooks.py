@@ -45,5 +45,14 @@ async def create_team(request: Request) -> dict:
     if not isinstance(topics, list) or not all(isinstance(t, str) for t in topics):
         raise bad_request("'blocked_topics' must be a list of strings.")
 
-    api_key = await request.app.state.teams.create_eval_team(rpm, budget, topics)
+    # Two extras of ours, so the cache can be tried with other settings.
+    threshold = body.get("cache_threshold", 0.88)
+    if type(threshold) not in (int, float) or not 0 <= threshold <= 1:
+        raise bad_request("'cache_threshold' must be a number from 0 to 1.")
+    ttl = body.get("cache_ttl_seconds", 3600)
+    if type(ttl) is not int or not 0 <= ttl <= 86400:
+        raise bad_request("'cache_ttl_seconds' must be a whole number from 0 to 86400.")
+
+    teams = request.app.state.teams
+    api_key = await teams.create_eval_team(rpm, budget, topics, threshold, ttl)
     return {"api_key": api_key}

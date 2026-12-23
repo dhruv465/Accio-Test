@@ -9,6 +9,9 @@ dependencies = [
     "asyncpg",
     "redis",
     "jsonschema>=4.26.0",
+    "onnxruntime>=1.32.0",
+    "tokenizers<1",
+    "numpy>=2.5.5",
 ]
 
 [dependency-groups]

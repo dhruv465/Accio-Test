@@ -33,7 +33,7 @@ def new_team(http, redis):
             )
 
         async def ask(**extra):
-            headers = {"Authorization": f"Bearer {key}"}
+            headers = {"Authorization": f"Bearer {key}", "X-Tomato-Cache": "skip"}
             response = await http.post(
                 "/v1/chat/completions", headers=headers, json={**BODY, **extra}
             )

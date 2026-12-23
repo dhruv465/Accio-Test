@@ -54,6 +54,7 @@ async def gateway_url():
         REDIS_URL=REDIS_URL,
         MODELS_CONFIG=str(ROOT / "config/models.json"),
         EVAL_HOOKS_ENABLED="true",
+        EMBEDDING_DIR=os.environ.get("EMBEDDING_DIR", str(ROOT / "model/onnx")),
     )
     for name in ("gemini", "openai", "groq"):
         os.environ[f"{name.upper()}_API_KEY"] = "fake"

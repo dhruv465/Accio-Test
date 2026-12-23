@@ -13,7 +13,9 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from redis.asyncio import Redis
 
 from . import json_output, topics
+from .cache import Lookup, SemanticCache, as_reply
 from .config import Model, load_settings
+from .embeddings import Embedder
 from .errors import GatewayError, bad_request
 from .eval_hooks import router as eval_router
 from .limits import Hold, Limits, estimate_prompt_tokens
@@ -47,15 +49,21 @@ async def lifespan(app: FastAPI):
         app.state.limits = Limits(
             redis, settings.models, settings.inr_per_usd, settings.eval_daily_inr
         )
-        sender = asyncio.create_task(app.state.traces.run())
+        app.state.cache = SemanticCache(pool, Embedder(settings.embedding_dir))
+        background = [
+            asyncio.create_task(app.state.traces.run()),
+            asyncio.create_task(app.state.cache.clean_up()),
+        ]
         yield
         try:  # give the last costs and traces a moment to leave
             async with asyncio.timeout(5):
                 await app.state.limits.drain()
+                await app.state.cache.drain()
                 await app.state.traces.queue.join()
         except TimeoutError:
             log.warning("shut down before all costs and traces were saved")
-        sender.cancel()
+        for task in background:
+            task.cancel()
 
 
 app = FastAPI(title="Tomato AI Gateway", lifespan=lifespan)
@@ -98,6 +106,7 @@ def trace_headers(trace: Trace) -> dict[str, str]:
         "X-Tomato-Provider": trace.provider,
         "X-Tomato-Model": trace.model,
         "X-Tomato-Attempts": str(len(trace.calls)),
+        "X-Tomato-Cache": {True: "hit", False: "miss", None: "skip"}[trace.cache_hit],
     }
     if trace.redactions:
         headers["X-Tomato-Redacted"] = ",".join(sorted(trace.redactions))
@@ -117,17 +126,29 @@ async def guard_call(
     return reply
 
 
-async def check_topics(state, team: Team, body: dict, failing: set[str], trace: Trace) -> None:
+async def ask_about_topics(state, team: Team, body: dict, failing: set[str], trace: Trace) -> None:
     text = topics.user_text(body)
     if not team.blocked_topics or not text.strip():
         return
-    topic = topics.find_word(text, team.blocked_topics)
-    if topic is None:
-        check = topics.check_request(text, team.blocked_topics)
-        reply = await guard_call(state, "topic_check", check, "fastest", failing, trace)
-        topic = topics.read_verdict(reply, team.blocked_topics)
+    check = topics.check_request(text, team.blocked_topics)
+    reply = await guard_call(state, "topic_check", check, "fastest", failing, trace)
+    topic = topics.read_verdict(reply, team.blocked_topics)
     if topic is not None:
         raise topics.blocked(topic)
+
+
+def send_whole(reply: dict, body: dict, trace: Trace):
+    """Send a finished reply, as one short stream if the caller asked for a stream."""
+    trace.status = "ok"
+    if not body.get("stream"):
+        return JSONResponse(reply, headers=trace_headers(trace))
+    trace.first_token_ms = trace.elapsed_ms()
+    events = [sse_event(chunk, wants_usage(body)) for chunk in json_output.as_chunks(reply)]
+    return StreamingResponse(
+        iter([*events, "data: [DONE]\n\n"]),
+        media_type="text/event-stream",
+        headers=trace_headers(trace),
+    )
 
 
 async def complete_json(
@@ -167,27 +188,37 @@ async def chat_completions(request: Request):
     handed_over = False
     try:
         hold = await state.limits.admit(team, body, trace.id)
-        await check_topics(state, team, body, failing, trace)
+        topic = topics.find_word(topics.user_text(body), team.blocked_topics)
+        if topic is not None:
+            raise topics.blocked(topic)
+
+        lookup = None
+        # A hidden detail could matter to the answer, and a chaos test must reach the providers.
+        skip = redactions or failing or request.headers.get("x-tomato-cache") == "skip"
+        if not skip:
+            hit, lookup = await state.cache.find(team, body)
+            if hit:
+                trace.cache_hit = True
+                trace.provider, trace.model = hit.provider, hit.model
+                trace.cost_inr, trace.prompt_tokens, trace.completion_tokens = 0, 0, 0
+                response = send_whole(as_reply(hit), body, trace)
+                response.headers["X-Tomato-Cache-Similarity"] = str(hit.similarity)
+                return response
+            trace.cache_hit = False if lookup else None
+
+        await ask_about_topics(state, team, body, failing, trace)
 
         if validator:
-            reply, _ = await complete_json(state, body, validator, policy, failing, trace)
-            trace.status = "ok"
-            if not streamed:
-                return JSONResponse(reply, headers=trace_headers(trace))
-            # The reply is held back until it passes the check, then sent as one short stream.
-            trace.first_token_ms = trace.elapsed_ms()
-            events = [sse_event(c, wants_usage(body)) for c in json_output.as_chunks(reply)]
-            return StreamingResponse(
-                iter([*events, "data: [DONE]\n\n"]),
-                media_type="text/event-stream",
-                headers=trace_headers(trace),
-            )
+            reply, model = await complete_json(state, body, validator, policy, failing, trace)
+            if lookup:
+                state.cache.store(team, lookup, reply, model.provider, model.name)
+            return send_whole(reply, body, trace)
 
         if streamed:
             first, rest, model = await state.router.stream(body, policy, failing, trace.calls)
             trace.first_token_ms = trace.elapsed_ms()
             trace.served_by(model)
-            events = to_sse(first, rest, body, model, trace, hold, state)
+            events = to_sse(first, rest, body, model, trace, hold, team, lookup, state)
             handed_over = True  # to_sse finishes the trace when the stream ends
             headers = {**trace_headers(trace), "Cache-Control": "no-cache"}
             return StreamingResponse(events, media_type="text/event-stream", headers=headers)
@@ -195,8 +226,9 @@ async def chat_completions(request: Request):
         reply, model = await state.router.complete(body, policy, failing, trace.calls)
         trace.served_by(model)
         trace.add_usage(reply.get("usage"), model, state.settings.inr_per_usd)
-        trace.status = "ok"
-        return JSONResponse(reply, headers=trace_headers(trace))
+        if lookup:
+            state.cache.store(team, lookup, reply, model.provider, model.name)
+        return send_whole(reply, body, trace)
     except GatewayError as exc:
         trace.status = "error"
         trace.error_code = exc.body["error"]["code"]
@@ -222,18 +254,33 @@ async def to_sse(
     model: Model,
     trace: Trace,
     hold: Hold,
+    team: Team,
+    lookup: Lookup | None,
     state,
 ) -> AsyncIterator[str]:
     show_usage = wants_usage(body)
     usage = first.get("usage")
     chunks = 1
+    text, finish_reason = "", None
+
+    def remember(chunk: dict) -> None:
+        nonlocal text, finish_reason
+        for choice in (chunk.get("choices") or [])[:1]:
+            text += (choice.get("delta") or {}).get("content") or ""
+            finish_reason = choice.get("finish_reason") or finish_reason
+
     try:
+        remember(first)
         yield sse_event(first, show_usage)
         async for chunk in rest:
             chunks += 1
+            remember(chunk)
             usage = chunk.get("usage") or usage  # the last one seen is the final count
             yield sse_event(chunk, show_usage)
         trace.status = "ok"
+        if lookup:
+            choice = {"message": {"content": text}, "finish_reason": finish_reason}
+            state.cache.store(team, lookup, {"choices": [choice]}, model.provider, model.name)
         yield "data: [DONE]\n\n"
     except ProviderError as exc:
         # The client already has part of the reply, so switching provider would garble it.

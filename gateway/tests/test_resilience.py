@@ -14,7 +14,8 @@ BODY = {"model": "auto", "messages": [{"role": "user", "content": "hello"}]}
 @pytest.fixture
 def ask(http, api_key):
     async def send(chaos: str | None = None, **extra) -> httpx.Response:
-        headers = {"Authorization": f"Bearer {api_key}"}
+        # These tests repeat one request and need it to reach the providers each time.
+        headers = {"Authorization": f"Bearer {api_key}", "X-Tomato-Cache": "skip"}
         if chaos:
             headers["X-Tomato-Chaos"] = f"fail-provider={chaos}"
         return await http.post("/v1/chat/completions", headers=headers, json={**BODY, **extra})

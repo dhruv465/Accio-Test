@@ -31,6 +31,7 @@ class Settings:
     inr_per_usd: float
     eval_hooks_enabled: bool
     eval_daily_inr: float
+    embedding_dir: Path
     providers: dict[str, ProviderConfig]
     models: list[Model]
 
@@ -54,6 +55,7 @@ def load_settings() -> Settings:
         inr_per_usd=catalogue["inr_per_usd"],
         eval_hooks_enabled=os.environ.get("EVAL_HOOKS_ENABLED", "false").lower() == "true",
         eval_daily_inr=float(os.environ.get("EVAL_DAILY_INR") or 200),
+        embedding_dir=Path(os.environ.get("EMBEDDING_DIR") or "/srv/model/onnx"),
         providers=providers,
         models=models,
     )

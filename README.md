@@ -137,7 +137,7 @@ Every question is different, so each request goes through the whole path: limits
 | 50 streams, run 6 | 12 ms | 23 ms | 57 ms | 0 of 1,058 |
 | 100 streams, one run | 18 ms | 80 ms | 303 ms | 0 of 2,092 |
 
-**What breaks first with more load:** the slowest requests. With 100 streams, p95 is already over 50 ms, although the processor is only about 42% busy (22% with 50 streams). The gateway is one Python process, so one busy moment makes every stream wait. The slowest steps are the embedding and the cache search.
+**What breaks first with more load:** the slowest requests. With 100 streams, p95 is already over 50 ms, although the processor is only about 42% busy (22% with 50 streams). We think this is because the gateway is one Python process, where one busy moment makes every stream wait, but we have not measured that. On the first server, the slowest steps were the embedding and the cache search.
 
 ### Before: a smaller server missed the target
 

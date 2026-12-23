@@ -2,12 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Tomato AI Platform</title>
+<link rel="icon" href="logo.svg">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<form id="login" hidden>
+<form id="login" class="card" hidden>
+  <img src="logo.svg" alt="" width="44" height="44">
   <h1>Tomato AI Platform</h1>
   <label for="token">Access token</label>
   <input id="token" type="password" autocomplete="current-password" required>
@@ -15,12 +17,19 @@
   <p id="login-error" role="alert"></p>
 </form>
 <div id="app" hidden>
-  <header>
-    <h1>Tomato AI Platform</h1>
-    <nav id="tabs"></nav>
-    <button id="sign-out" class="quiet">Sign out</button>
-  </header>
-  <main id="page"></main>
+  <aside>
+    <a class="brand" href="#Overview"><img src="logo.svg" alt="" width="28" height="28">Tomato</a>
+    <nav id="tabs" aria-label="Pages"></nav>
+    <p id="who"></p>
+  </aside>
+  <div id="body">
+    <header>
+      <div><h1 id="title"></h1><p id="subtitle" class="note"></p></div>
+      <button id="theme" class="quiet" title="Switch between light and dark" aria-label="Switch between light and dark"></button>
+      <button id="sign-out" class="quiet" aria-label="Sign out"></button>
+    </header>
+    <main id="page"></main>
+  </div>
 </div>
 <div id="tip" role="status" hidden></div>
 <script type="module" src="app.js"></script>

@@ -42,8 +42,9 @@ function niceMax(value) {
 }
 
 // series: [{name, color, values}], one value per time. null leaves a gap in the line.
-export function lineChart({ title, times, series, format, timeLabel }) {
-  const [W, H, left, right, top, bottom] = [560, 220, 68, 12, 12, 28];
+export function lineChart({ title, times, series, format, timeLabel, className = "", size = [560, 220] }) {
+  const [W, H] = size;
+  const [left, right, top, bottom] = [68, 12, 12, 28];
   const max = niceMax(Math.max(0, ...series.flatMap((x) => x.values.map((v) => v ?? 0))));
   const x = (i) => left + ((W - left - right) * i) / Math.max(1, times.length - 1);
   const y = (v) => H - bottom - ((H - top - bottom) * v) / max;
@@ -97,37 +98,53 @@ export function lineChart({ title, times, series, format, timeLabel }) {
     key.style.background = x.color;
     return h("span", {}, key, x.name);
   }));
-  return h("section", { className: "card" }, h("h2", {}, title), legend, svg);
+  return h("section", { className: `card ${className}` }, h("h2", {}, title), legend, svg);
 }
 
-// rows: [{name, value, detail: [[value, label]]}]
-export function barChart({ title, rows, format }) {
-  const [W, left, right, band] = [560, 150, 80, 30];
-  const max = Math.max(...rows.map((r) => r.value)) || 1;
-  const height = rows.length * band;
-  const svg = s("svg", { viewBox: `0 0 ${W} ${height}`, role: "img", "aria-label": title });
-  svg.append(s("line", { x1: left, x2: left, y1: 0, y2: height, stroke: "var(--line)" }));
-  rows.forEach((row, i) => {
-    const width = Math.max(1, ((W - left - right) * row.value) / max);
-    const top = i * band + 7;
-    const r = Math.min(4, width);
-    const end = left + width;
-    const name = row.name.length > 20 ? `${row.name.slice(0, 19)}…` : row.name;
-    const group = s("g", { tabindex: 0, "aria-label": `${row.name}: ${format(row.value)}` },
-      s("rect", { x: 0, y: i * band, width: W, height: band, fill: "transparent" }),
-      s("text", { x: left - 8, y: top + 12, "text-anchor": "end" }, name),
-      s("path", {
-        d: `M${left},${top}H${end - r}q${r},0 ${r},${r}V${top + 16 - r}q0,${r} ${-r},${r}H${left}Z`,
-        fill: "var(--series-1)",
-      }),
-      s("text", { x: end + 8, y: top + 12, class: "value" }, format(row.value)),
-    );
-    for (const type of ["pointermove", "focus"]) {
-      group.addEventListener(type, (event) => showTip(event, row.name, row.detail));
-    }
-    for (const type of ["pointerleave", "blur"]) group.addEventListener(type, hideTip);
-    svg.append(group);
+// One column per time, made of parts stacked from the bottom up.
+// parts: [{name, color, values}], in the order they are listed in the tooltip.
+export function columnChart({ times, parts, timeLabel }) {
+  const totals = times.map((_, i) => parts.reduce((sum, part) => sum + part.values[i], 0));
+  const max = Math.max(1, ...totals);
+  const columns = times.map((time, i) => {
+    const column = h("div", { tabIndex: 0, role: "img", ariaLabel: `${timeLabel(time)}: ${totals[i]}` },
+      [...parts].reverse().filter((part) => part.values[i]).map((part) => {
+        const bar = colored("i", part.color);
+        bar.style.height = `${(100 * part.values[i]) / max}%`;
+        return bar;
+      }));
+    const rows = parts.map((part) => [part.values[i].toLocaleString(), part.name]);
+    for (const type of ["pointermove", "focus"]) column.addEventListener(type, (event) => showTip(event, timeLabel(time), rows));
+    for (const type of ["pointerleave", "blur"]) column.addEventListener(type, hideTip);
+    return column;
   });
-  const empty = rows.length === 0 && h("p", { className: "note" }, "Nothing in this period.");
-  return h("section", { className: "card" }, h("h2", {}, title), empty || h("div", { className: "bars" }, svg));
+  return h("div", {}, h("div", { className: "columns" }, columns),
+    h("div", { className: "ends" }, [0, Math.floor(times.length / 2), times.length - 1].map((i) => h("span", {}, timeLabel(times[i])))));
+}
+
+// The line on the plate. It only goes up, because it adds up what was spent.
+export function totalLine({ times, values, format, timeLabel }) {
+  const [W, H] = [600, 120];
+  const max = values.at(-1) || 1;
+  const x = (i) => 28 + ((W - 56) * i) / (values.length - 1);
+  const y = (v) => H - 18 - ((H - 32) * v) / max;
+  const path = values.map((v, i) => (i ? `H${x(i)}V${y(v)}` : `M${x(0)},${y(v)}`)).join("");
+  const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none", role: "img", "aria-label": "Spend adding up over time" },
+    s("path", { d: path, fill: "none", stroke: "currentColor", "stroke-width": 2, "vector-effect": "non-scaling-stroke" }),
+    // A dot at the end: a line of no length with round ends, so stretching the chart keeps it round.
+    s("path", { d: `M${x(values.length - 1)},${y(values.at(-1))}h0`, stroke: "currentColor", "stroke-width": 12, "stroke-linecap": "round", "vector-effect": "non-scaling-stroke" }));
+  svg.addEventListener("pointermove", (event) => {
+    const box = svg.getBoundingClientRect();
+    const i = Math.round(((event.clientX - box.left) / box.width) * (values.length - 1));
+    const at = Math.min(values.length - 1, Math.max(0, i));
+    showTip(event, `By ${timeLabel(times[at])}`, [[format(values[at]), "spent"]]);
+  });
+  svg.addEventListener("pointerleave", hideTip);
+  return svg;
+}
+
+export function colored(tag, color, ...children) {
+  const el = h(tag, {}, ...children);
+  el.style.setProperty("--c", color);
+  return el;
 }

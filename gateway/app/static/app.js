@@ -1,4 +1,5 @@
-import { barChart, h, lineChart } from "./charts.js";
+import { colored, columnChart, h, lineChart, totalLine } from "./charts.js";
+import { icon } from "./icons.js";
 
 const $ = (id) => document.getElementById(id);
 let me = { can_edit: false, models: [] };
@@ -81,25 +82,122 @@ function action(text, run) {
 // ---- Overview ----
 
 let hours = 24;
+const PERIODS = [[1, "Hour"], [24, "Day"], [168, "Week"], [720, "Month"]];
+const COLORS = ["var(--series-2)", "var(--series-1)", "var(--series-3)"];
+const ON_COLOR = ["#1a0a04", "#ffffff", "#101a02"];
+const OTHER = "var(--series-4)";
 
-async function overview() {
-  const data = await api(`metrics?hours=${hours}`);
+// A few buttons where one is pressed.
+const picks = (label, options, value, onpick) => h("div", { className: "picks", role: "group", ariaLabel: label },
+  options.map(([v, text]) => h("button", { ariaPressed: String(v === value), onclick: () => onpick(v) }, text)));
+const head = (title, about, side) => h("div", { className: "head" }, h("div", {}, h("h2", {}, title), about && note(about)), side);
+
+function plate(data, timeLabel) {
   const t = data.total;
-  const [range] = select("Period", [[1, "Last hour"], [24, "Last 24 hours"], [168, "Last 7 days"], [720, "Last 30 days"]], hours, (v) => {
-    hours = Number(v);
-    show();
+  let sum = 0;
+  const adding = data.steps.map((x) => (sum += x.cost_inr));
+  const each = t.requests ? t.cost_inr / t.requests : null;
+  return h("section", { className: "plate wide" },
+    h("p", {}, `Spent in the last ${{ 1: "hour", 24: "24 hours", 168: "7 days", 720: "30 days" }[hours]}`),
+    h("div", { className: "figure" }, h("small", {}, "₹"), inr(t.cost_inr).slice(1)),
+    h("p", {}, h("b", {}, t.requests.toLocaleString()), " requests, ", h("b", {}, inr(each)), " each on average"),
+    h("p", {}, h("b", {}, t.tokens.toLocaleString()), " tokens"),
+    totalLine({ times: data.steps.map((x) => x.start), values: adding, format: inr, timeLabel }));
+}
+
+// The busiest models as a stack of cards. Pressing one brings it to the front.
+function modelCards(data) {
+  const models = data.models.slice(0, 3);
+  let order = models.map((_, i) => i).reverse();
+  const cards = models.map((m, i) => {
+    const button = colored("button", COLORS[i],
+      h("span", { className: "name" }, h("span", {}, m.name.split("/").at(-1)), h("span", {}, `${m.requests.toLocaleString()} requests`)),
+      h("span", { className: "figure" }, ms(m.p50_ms)),
+      h("span", { className: "foot" }, `typical answer time · ${inr(m.cost_inr)} spent`));
+    button.style.setProperty("--on-c", ON_COLOR[i]);
+    button.addEventListener("click", () => {
+      order = [...order.filter((x) => x !== i), i];
+      place();
+    });
+    return button;
   });
-  const tile = (label, value, hint) => h("div", { className: "card" }, h("div", { className: "note" }, label), h("div", { className: "value" }, value), note(hint));
-  const answered = t.requests - t.refused;
-  const times = data.steps.map((x) => x.start);
-  const timeLabel = hours <= 24 ? (x) => new Date(x).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : when;
-  const detail = (x) => [[inr(x.cost_inr), "spent"], [x.requests.toLocaleString(), "requests"], [ms(x.p95_ms), "p95"]];
-  let top = data.teams.slice(0, 8);
-  const rest = data.teams.slice(8);
+  const place = () => order.forEach((i, at) => {
+    cards[i].style.setProperty("--at", at);
+    cards[i].style.setProperty("--behind", order.length - 1 - at);
+    cards[i].style.zIndex = at;
+    cards[i].ariaPressed = String(at === order.length - 1);
+  });
+  place();
+  return h("section", { className: "card slim" },
+    head("Models", models.length > 1 && "Press a card to bring it forward"),
+    models.length ? h("div", { className: "stack" }, cards) : note("No answers in this period."),
+    data.caps.map((c) => {
+      const bar = h("i");
+      bar.style.width = `${Math.min(100, (100 * c.spent_usd) / c.cap_usd)}%`;
+      return h("div", {},
+        h("div", { className: "between" }, h("span", {}, `Total spent on ${c.provider}`),
+          h("span", {}, h("b", {}, `$${c.spent_usd.toFixed(c.spent_usd < 1 ? 4 : 2)}`), ` of $${c.cap_usd.toFixed(2)}`)),
+        h("div", { className: "meter" }, bar));
+    }));
+}
+
+function spendByTeam(teams) {
+  const top = teams.slice(0, 3).map((x, i) => ({ ...x, color: COLORS[i] }));
+  const rest = teams.slice(3);
   if (rest.length) {
     const sum = (key) => rest.reduce((total, x) => total + x[key], 0);
-    top = [...top, { name: `${rest.length} other teams`, cost_inr: sum("cost_inr"), requests: sum("requests"), p95_ms: null }];
+    top.push({ name: rest.length === 1 ? rest[0].name : `${rest.length} other teams`, color: OTHER, cost_inr: sum("cost_inr"), requests: sum("requests") });
   }
+  const total = top.reduce((sum, x) => sum + x.cost_inr, 0);
+  const bar = h("div", { className: "split" }, top.filter((x) => x.cost_inr).map((x) => {
+    const part = colored("i", x.color);
+    part.style.width = `${(100 * x.cost_inr) / total}%`;
+    return part;
+  }));
+  const swatch = (color) => {
+    const el = colored("i", color);
+    el.className = "swatch";
+    return el;
+  };
+  return h("section", { className: "card slim" }, h("h2", {}, "Spend by team"),
+    h("p", { className: "figure big" }, inr(total)), bar,
+    h("ul", { className: "list" }, top.map((x) => h("li", {}, swatch(x.color), h("span", { className: "grow", title: x.name }, x.name),
+      note(`${x.requests.toLocaleString()} requests`), h("b", { className: "figure" }, inr(x.cost_inr))))),
+    top.length === 0 && note("Nothing in this period."));
+}
+
+function latest(traces) {
+  return h("section", { className: "card wide" },
+    head("Latest requests", "", h("a", { href: "#Requests", className: "note" }, "All requests")),
+    h("ul", { className: "list" }, traces.slice(0, 6).map((t) => {
+      const ok = t.status === "ok";
+      const badge = colored("span", ok ? "var(--raised)" : "var(--series-2)", icon(ok ? (t.cache_hit ? "cached" : "ok") : "problem"));
+      badge.className = "badge";
+      badge.style.setProperty("--on-c", ok ? "var(--ink)" : "#1a0a04");
+      const facts = [t.team, t.cache_hit && "from the cache", t.fell_back && "switched provider", when(t.created_at)];
+      return h("li", {}, badge,
+        h("span", { className: "grow" }, ok ? t.model.split("/").at(-1) : (t.error_code || "client left").replaceAll("_", " "), h("div", { className: "note" }, facts.filter(Boolean).join(" · "))),
+        h("b", { className: "figure" }, ms(t.latency_ms)));
+    })),
+    traces.length === 0 && note("No requests yet."));
+}
+
+async function overview() {
+  const [data, { traces }] = await Promise.all([api(`metrics?hours=${hours}`), api("traces")]);
+  const t = data.total;
+  const times = data.steps.map((x) => x.start);
+  const timeLabel = hours <= 24 ? (x) => new Date(x).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : when;
+  const tile = (label, value, hint) => h("div", { className: "card" }, note(label), h("div", { className: "figure" }, value), note(hint));
+  const parts = [
+    { name: "Answered", color: "var(--series-1)", values: data.steps.map((x) => x.requests - x.refused - x.failed) },
+    { name: "Refused", color: OTHER, values: data.steps.map((x) => x.refused) },
+    { name: "Failed", color: "var(--series-2)", values: data.steps.map((x) => x.failed) },
+  ];
+  const keys = h("dl", { className: "keys" }, parts.map((part) => {
+    const swatch = colored("i", part.color);
+    swatch.className = "swatch";
+    return h("div", {}, h("dt", {}, swatch, part.name), h("dd", { className: "figure" }, part.values.reduce((a, b) => a + b, 0).toLocaleString()));
+  }));
   const columns = (first) => [
     [first, (x) => x.name],
     ["Requests", (x) => x.requests.toLocaleString(), "num"],
@@ -111,36 +209,32 @@ async function overview() {
     ["Spend", (x) => inr(x.cost_inr), "num"],
   ];
   return [
-    h("div", { className: "row" }, range),
+    picks("Period", PERIODS, hours, (v) => {
+      hours = v;
+      show();
+    }),
+    h("div", { className: "pair" }, plate(data, timeLabel), modelCards(data)),
     h("div", { className: "tiles" },
-      tile("Requests", t.requests.toLocaleString(), `${t.refused.toLocaleString()} refused by a limit or rule`),
       tile("Latency p50", ms(t.p50_ms), "half are faster"),
       tile("Latency p95", ms(t.p95_ms), "95% are faster"),
-      tile("Error rate", share(t.failed, answered), `${t.failed.toLocaleString()} failed`),
-      tile("Spend", inr(t.cost_inr), `${t.tokens.toLocaleString()} tokens`),
+      tile("Error rate", share(t.failed, t.requests - t.refused), `${t.failed.toLocaleString()} failed`),
       tile("Cache hit rate", share(t.cache_hits, t.cache_lookups), `${t.cache_hits} of ${t.cache_lookups} lookups`),
-      tile("Switched provider", t.fell_back.toLocaleString(), "requests saved by fallback"),
-      ...data.caps.map((c) => tile(`Total spent on ${c.provider}`, `$${c.spent_usd.toFixed(c.spent_usd < 1 ? 4 : 2)}`, `stops at $${c.cap_usd.toFixed(2)}, since the start`)),
+      tile("Switched provider", t.fell_back.toLocaleString(), "saved by fallback"),
     ),
     h("div", { className: "pair" },
+      h("section", { className: "card wide" }, head("Requests", "Refused means a limit or rule said no", keys), columnChart({ times, parts, timeLabel })),
+      spendByTeam(data.teams)),
+    h("div", { className: "pair" },
+      latest(traces),
       lineChart({
-        title: "Latency", times, timeLabel, format: ms,
+        title: "Latency", times, timeLabel, format: ms, className: "slim", size: [400, 270],
         series: [
           { name: "p50", color: "var(--series-1)", values: data.steps.map((x) => x.p50_ms) },
           { name: "p95", color: "var(--series-2)", values: data.steps.map((x) => x.p95_ms) },
         ],
-      }),
-      lineChart({
-        title: "Error rate", times, timeLabel, format: (v) => `${Number(v.toFixed(1))}%`,
-        series: [{
-          name: "of requests failed", color: "var(--series-1)",
-          values: data.steps.map((x) => (x.requests > x.refused ? (100 * x.failed) / (x.requests - x.refused) : null)),
-        }],
-      }),
-    ),
-    barChart({ title: "Spend by team", format: inr, rows: top.map((x) => ({ name: x.name, value: x.cost_inr, detail: detail(x) })) }),
-    card("Teams", table(columns("Team"), data.teams)),
-    card("Models", table(columns("Model"), data.models)),
+      })),
+    card("All teams", table(columns("Team"), data.teams)),
+    card("All models", table(columns("Model"), data.models)),
   ];
 }
 
@@ -180,10 +274,11 @@ async function requests() {
     show();
   };
   const [team] = select("Team", [["", "All teams"], ...teams.map((t) => [t.name, t.name])], filter.team, set("team"));
-  const [only] = select("Show", [["all", "Everything"], ["problems", "Errors and refusals"], ["fell_back", "Switched provider"], ["cached", "Cache hits"]], filter.only, set("only"));
+  const only = picks("Show", [["all", "Everything"], ["problems", "Errors and refusals"], ["fell_back", "Switched provider"], ["cached", "Cache hits"]], filter.only, set("only"));
   const find = h("input", { value: filter.find, placeholder: "Paste an id", onchange: () => set("find")(find.value) });
   return [
-    h("div", { className: "row" }, team, only, h("label", {}, "Trace id", find), h("button", { className: "quiet", onclick: show }, "Refresh")),
+    only,
+    h("div", { className: "row" }, team, h("label", {}, "Trace id", find), h("button", { className: "quiet", onclick: show }, "Refresh")),
     card("Latest requests", note("Select a request to see each provider call. Prompts and replies are never stored."),
       data.traces.length === 0 ? note("No requests match.") : table([
         ["Time", (t) => when(t.created_at)],
@@ -421,7 +516,7 @@ async function agent() {
   const log = h("div", { className: "chat" });
   const draw = () => log.replaceChildren(...chat.turns.flatMap((t) => [
     h("div", { className: "me" }, t.message),
-    h("div", {},
+    h("div", { className: "them" },
       t.steps.map((x) => note(`${x.tool.replace("_", " ")} ${JSON.stringify(x.arguments)} → ${JSON.stringify(x.result)}`)),
       h("p", {}, t.reply),
       h("div", { className: "note" }, "Model calls: ", t.model_calls.map((c, i) => [i ? ", " : "", h("a", {
@@ -472,18 +567,29 @@ async function agent() {
 // ---- Pages and sign-in ----
 
 const PAGES = { Overview: overview, Requests: requests, Prompts: prompts, Experiments: experiments, Teams: teams, "Refund agent": agent };
-let latest = 0;
+const ABOUT = {
+  Overview: "Spend, speed and errors across every team",
+  Requests: "Each request and every provider call behind it",
+  Prompts: "Saved prompt versions and how they score",
+  Experiments: "Two models compared on real traffic",
+  Teams: "Budgets, limits and rules",
+  "Refund agent": "A support agent that uses this gateway",
+};
+let newest = 0;
+let shown = "";
 
 async function show() {
   const wanted = decodeURIComponent(location.hash.slice(1));
   const name = wanted in PAGES ? wanted : "Overview";
   $("tabs").replaceChildren(...Object.keys(PAGES).map((page) => {
-    const tab = h("button", { className: "quiet", onclick: () => (location.hash = page) }, page);
+    const tab = h("button", { onclick: () => (location.hash = page) }, icon(page), h("span", { className: "label" }, page));
     if (page === name) tab.setAttribute("aria-current", "page");
     return tab;
   }));
+  $("title").textContent = name;
+  $("subtitle").textContent = ABOUT[name];
   $("page").classList.add("stale"); // the old content stays until the new one is ready
-  const turn = ++latest;
+  const turn = ++newest;
   let content;
   try {
     content = await PAGES[name]();
@@ -491,9 +597,12 @@ async function show() {
     if (error.status === 401) return signOut("Please sign in again.");
     content = [card("This page could not load", h("p", { className: "error" }, error.message))];
   }
-  if (turn !== latest) return; // a newer page was opened meanwhile
+  if (turn !== newest) return; // a newer page was opened meanwhile
   $("page").replaceChildren(...content);
   $("page").classList.remove("stale");
+  $("page").classList.toggle("enter", name !== shown); // panels move only when the page changes
+  if (name !== shown) scrollTo(0, 0);
+  shown = name;
 }
 
 function signOut(message = "") {
@@ -512,6 +621,7 @@ async function start() {
   }
   $("login").hidden = true;
   $("app").hidden = false;
+  $("who").replaceChildren(h("b", {}, me.can_edit ? "Admin" : "View only"), me.can_edit ? "Can change everything" : "Can look at everything");
   show();
 }
 
@@ -521,6 +631,17 @@ $("login").addEventListener("submit", (event) => {
   $("token").value = "";
   start();
 });
+$("sign-out").append(icon("out"), h("span", { className: "label" }, "Sign out"));
 $("sign-out").addEventListener("click", () => signOut());
+
+// The look follows the device until someone picks one here.
+const root = document.documentElement;
+root.dataset.theme = localStorage.getItem("theme") ?? "";
+$("theme").append(icon("theme"));
+$("theme").addEventListener("click", () => {
+  const dark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  root.dataset.theme = dark ? "light" : "dark";
+  localStorage.setItem("theme", root.dataset.theme);
+});
 addEventListener("hashchange", show);
 start();

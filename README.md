@@ -125,7 +125,7 @@ $load down -v   # removes only the load test's own containers and data
 
 Every question is different, so each request goes through the whole path: limits, a cache search that finds nothing, routing and tracing. The `Server-Timing` response header shows how long each step took, and the test adds these up for the slowest requests. "Added time" is the time to the first text, minus the time the fake provider took.
 
-Results on the live server (AWS t3.small, 2 shared CPUs, 2 GB) on 23 December 2026, with 50 streams at once for 40 seconds. In the first three rows, the load generator and the fake provider ran on the same server and used about half of one CPU. In the last three, they ran on a second t3.small in the same network, so the gateway had its server to itself.
+Results on the live server (AWS t3.small, 2 shared CPUs, 2 GB) on 23 December 2026, with 50 streams at once for 40 seconds. In the first three rows, the load generator and the fake provider ran on the same server and used about half of one CPU. In the other rows, they ran on a second t3.small in the same network, so the gateway had its server to itself.
 
 | Added before the first text | p50 | p95 | p99 | Failed |
 | --- | --- | --- | --- | --- |
@@ -135,11 +135,16 @@ Results on the live server (AWS t3.small, 2 shared CPUs, 2 GB) on 23 December 20
 | Load from a second server, run 1 | 25 ms | 119 ms | 225 ms | 0 of 1,050 |
 | Load from a second server, run 2 | 28 ms | 322 ms | 1,637 ms | 0 of 1,000 |
 | Load from a second server, run 3 | 21 ms | 54 ms | 91 ms | 0 of 1,056 |
+| After moving to other AWS hardware, run 1 | 24 ms | 179 ms | 1,052 ms | 0 of 1,023 |
+| After moving, run 2 | 25 ms | 248 ms | 971 ms | 0 of 1,025 |
+| After moving, run 3 | 29 ms | 277 ms | 780 ms | 0 of 1,026 |
+| After moving, run 4 | 22 ms | 108 ms | 404 ms | 0 of 1,037 |
+| After moving, run 5 | 26 ms | 147 ms | 526 ms | 0 of 1,039 |
 
-**The target of 50 ms at p95 is not met.** The typical request gets 21 to 28 ms, and the best run missed the target by 4 ms.
+**The target of 50 ms at p95 is not met.** The typical request gets 21 to 29 ms. The best run missed the target by 4 ms, and it was the only one that did not include the start of a minute.
 
-- **What slows the other two runs:** for 3 to 4 seconds in each, AWS gave 11 to 65% of the server's processor time to someone else (`st` in `vmstat`). Run 3 had no such pause. A server with its own processors should avoid this.
-- **What breaks first with more load:** the processor. With 100 streams it is about 85% busy, and the added time is 149 ms at p50 and 312 ms at p95, still with no failures. The slowest steps are the embedding and the cache search.
+- **What slows the rest:** in the first seconds of every minute, AWS gives up to 65% of the server's processor time to someone else (`st` in `vmstat`). It happens with no load too, it stayed after we moved the server to other hardware, and nothing on our server runs every minute. We think it comes from sharing processors with other AWS customers. A server with its own processors should avoid it, but we have not tested that.
+- **What breaks first with more load:** the processor. With 100 streams it is about 85% busy, and the added time was 149 and 197 ms at p50 in two runs, and 312 and 909 ms at p95, still with no failures. The slowest steps are the embedding and the cache search.
 
 ## AI usage log
 

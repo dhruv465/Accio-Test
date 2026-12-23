@@ -18,16 +18,21 @@ def has_token(request: Request, token: str) -> bool:
     return bool(token) and secrets.compare_digest(given.encode(), f"Bearer {token}".encode())
 
 
-def require_reader(request: Request) -> None:
-    """The admin token can do everything. The viewer token can only look."""
+def is_admin(request: Request) -> bool:
+    """False for the viewer token. Any other token is refused."""
     settings = request.app.state.settings
     if not settings.admin_token:
         raise not_found("The admin API is switched off.")
     if has_token(request, settings.admin_token):
-        return
+        return True
     if not has_token(request, settings.viewer_token):
         raise invalid_key()
-    if request.method != "GET":
+    return False
+
+
+def require_reader(request: Request) -> None:
+    """The admin token can do everything. The viewer token can only look."""
+    if not is_admin(request) and request.method != "GET":
         raise GatewayError(403, "This login can only look.", "permission_error", "read_only")
 
 
@@ -259,8 +264,18 @@ async def get_eval(request: Request, team_id: int, run_id: int) -> dict:
     )
     if run is None:
         raise not_found("No eval run with this id.")
-    # A failed call counts as a wrong answer. The error count shows how many there were.
-    summary = await pool.fetch(
+    summary = await read_eval(pool, run_id)
+    results = await pool.fetch(
+        """SELECT version, model, item, output, passed, latency_ms, cost_inr::float8, error
+           FROM eval_results WHERE run_id = $1 ORDER BY item, version, model""",
+        run_id,
+    )
+    return {**run, "summary": summary, "results": [dict(r) for r in results]}
+
+
+async def read_eval(pool: asyncpg.Pool, run_id: int) -> list[dict]:
+    """One row for each prompt version on each model. A failed call counts as a wrong answer."""
+    rows = await pool.fetch(
         """SELECT version, model, count(*) AS items, avg(passed::int)::float8 AS accuracy,
                   percentile_cont(0.5) WITHIN GROUP (ORDER BY latency_ms) AS p50_ms,
                   percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms) AS p95_ms,
@@ -268,9 +283,4 @@ async def get_eval(request: Request, team_id: int, run_id: int) -> dict:
            FROM eval_results WHERE run_id = $1 GROUP BY version, model ORDER BY version, model""",
         run_id,
     )
-    results = await pool.fetch(
-        """SELECT version, model, item, output, passed, latency_ms, cost_inr::float8, error
-           FROM eval_results WHERE run_id = $1 ORDER BY item, version, model""",
-        run_id,
-    )
-    return {**run, "summary": [dict(r) for r in summary], "results": [dict(r) for r in results]}
+    return [dict(row) for row in rows]

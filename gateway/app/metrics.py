@@ -3,6 +3,7 @@
 import json
 from typing import Annotated
 
+import asyncpg
 from fastapi import APIRouter, Depends, Query, Request
 
 from .admin import require_reader
@@ -35,7 +36,10 @@ router = APIRouter(prefix="/api/admin", dependencies=[Depends(require_reader)])
 
 @router.get("/metrics")
 async def metrics(request: Request, hours: Annotated[int, Query(ge=1, le=720)] = 24) -> dict:
-    pool = request.app.state.teams.pool
+    return await read_metrics(request.app.state.teams.pool, hours)
+
+
+async def read_metrics(pool: asyncpg.Pool, hours: int) -> dict:
     total = await pool.fetchrow(
         f"""SELECT {SUMMARY},
                    count(*) FILTER (WHERE cache_hit) AS cache_hits,
@@ -90,7 +94,13 @@ async def traces(
     find: str = "",
 ) -> dict:
     """The latest 100 requests. `find` matches the start of a trace id."""
-    rows = await request.app.state.teams.pool.fetch(
+    return {"traces": await read_traces(request.app.state.teams.pool, team, only, find)}
+
+
+async def read_traces(
+    pool: asyncpg.Pool, team: str = "", only: str = "all", find: str = "", limit: int = 100
+) -> list[dict]:
+    rows = await pool.fetch(
         """SELECT t.*, t.cost_inr::float8 AS cost_inr, teams.name AS team
            FROM traces t JOIN teams ON teams.id = t.team_id
            WHERE ($1 = '' OR teams.name = $1) AND ($3 = '' OR t.id::text LIKE $3 || '%')
@@ -98,14 +108,13 @@ async def traces(
                          WHEN 'fell_back' THEN t.fell_back
                          WHEN 'cached' THEN t.cache_hit IS TRUE
                          ELSE TRUE END
-           ORDER BY t.created_at DESC LIMIT 100""",
+           ORDER BY t.created_at DESC LIMIT $4""",
         team,
         only,
         find.strip().replace("%", ""),
+        limit,
     )
-    return {
-        "traces": [
-            {**row, "calls": json.loads(row["calls"]), "redactions": json.loads(row["redactions"])}
-            for row in rows
-        ]
-    }
+    return [
+        {**row, "calls": json.loads(row["calls"]), "redactions": json.loads(row["redactions"])}
+        for row in rows
+    ]

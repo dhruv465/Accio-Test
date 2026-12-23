@@ -24,7 +24,8 @@ ID_LABEL = re.compile(
 ID_PREFIX = re.compile(r"(?<![A-Za-z])([A-Z]+)[-_]?$")
 PHONE_WORDS = {"PH", "PHONE", "MOB", "MOBILE", "TEL", "CALL", "CONTACT", "WHATSAPP", "NO"}
 
-EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+# The first check stops the search from restarting at every letter, which froze on long words.
+EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 PAN = re.compile(r"(?<![A-Z0-9])[A-Z]{5}\d{4}[A-Z](?![A-Z0-9])", re.IGNORECASE)
 AADHAAR = re.compile(r"(?<!\d)(?<!\d[ -])\d{4}([ -]?)\d{4}\1\d{4}(?!\d)(?![ -]\d{4})")
 AADHAAR_LABEL = re.compile(r"(?:a+dh?a+r|uidai|आधार)[^\d]{0,30}$", re.IGNORECASE)
@@ -35,6 +36,30 @@ PHONE = re.compile(
 
 # Hindi digits become ASCII for matching. Each is one character, so positions stay the same.
 HINDI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+
+# People also write a number as they say it: "nau aath saat", "नौ आठ सात", "double nine eight".
+DIGIT_WORDS = {
+    word: str(digit)
+    for digit, spoken in enumerate(
+        [
+            "zero oh shunya sifar शून्य ज़ीरो जीरो",
+            "one ek एक वन",
+            "two do दो टू",
+            "three teen tin तीन थ्री",
+            "four char chaar चार फोर",
+            "five paanch panch पाँच पांच फाइव",
+            "six chhe chhah che cheh छह छः छ छे सिक्स",
+            "seven saat sat सात सेवन",
+            "eight aath ath आठ एट",
+            "nine nau no नौ नाइन",
+        ]
+    )
+    for word in spoken.split()
+}
+TIMES = {"double": 2, "triple": 3, "डबल": 2, "ट्रिपल": 3}
+_WORD = "|".join(sorted([*DIGIT_WORDS, *TIMES, r"\d+"], key=len, reverse=True))
+# Eight parts or more, so "do teen din" (two or three days) is never a number.
+SPOKEN = re.compile(rf"(?<!\w)(?:{_WORD})(?:[\s,.-]+(?:{_WORD})){{7,}}(?!\w)", re.IGNORECASE)
 
 # Values under these keys are links or file data, not text.
 SKIPPED_KEYS = {"id", "tool_call_id", "url", "data", "file_data"}
@@ -65,14 +90,28 @@ def _is_id(before: str) -> bool:
     return bool(prefix) and prefix[1] not in PHONE_WORDS
 
 
+def _spoken_digits(text: str) -> str:
+    digits, times = "", 1
+    for word in re.split(r"[\s,.-]+", text.lower()):
+        if word in TIMES:
+            times = TIMES[word]
+        else:
+            digits += DIGIT_WORDS.get(word, word) * times
+            times = 1
+    return digits
+
+
 def _find(text: str, before: str) -> list[tuple[int, int, str]]:
     """Spans to hide. `before` is what comes before the text, such as the name of a JSON field."""
     text = text.translate(HINDI_DIGITS)
     found: list[tuple[int, int, str]] = []
+    taken = bytearray(len(text))  # 1 where something is already found
 
     def add(match: re.Match, kind: str) -> None:
-        if all(match.end() <= start or match.start() >= end for start, end, _ in found):
-            found.append((*match.span(), kind))
+        start, end = match.span()
+        if not any(taken[start:end]):
+            taken[start:end] = b"\1" * (end - start)
+            found.append((start, end, kind))
 
     def context(match: re.Match) -> str:
         start = match.start()
@@ -92,6 +131,16 @@ def _find(text: str, before: str) -> list[tuple[int, int, str]]:
     for match in PHONE.finditer(text):
         if (match[1] or "").startswith("+") or not _is_id(context(match)):
             add(match, "phone")
+    for match in SPOKEN.finditer(text):
+        digits = _spoken_digits(match[0])
+        if match[0].replace(" ", "").isdigit() or _is_id(context(match)):
+            continue
+        if PHONE.fullmatch(digits):
+            add(match, "phone")
+        elif AADHAAR.fullmatch(digits) and (
+            AADHAAR_LABEL.search(context(match)) or has_aadhaar_checksum(digits)
+        ):
+            add(match, "aadhaar")
     return sorted(found)
 
 

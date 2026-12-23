@@ -13,6 +13,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from redis.asyncio import Redis
+from starlette.routing import Route
 
 from . import json_output, topics
 from .admin import router as admin_router
@@ -23,6 +24,8 @@ from .errors import GatewayError, bad_request
 from .eval_hooks import router as eval_router
 from .evals import EvalRunner
 from .limits import Hold, Limits, estimate_prompt_tokens
+from .mcp_server import McpEndpoint
+from .mcp_server import start as start_mcp
 from .metrics import router as metrics_router
 from .pii import redact_request
 from .prompts import PromptStore
@@ -69,7 +72,9 @@ async def lifespan(app: FastAPI):
             asyncio.create_task(app.state.traces.run()),
             asyncio.create_task(app.state.cache.clean_up()),
         ]
-        yield
+        app.state.mcp = start_mcp(pool)
+        async with app.state.mcp.session_manager.run():
+            yield
         try:  # give the last costs and traces a moment to leave
             async with asyncio.timeout(5):
                 await app.state.limits.drain()
@@ -85,6 +90,7 @@ app = FastAPI(title="Tomato AI Gateway", lifespan=lifespan)
 app.include_router(eval_router)
 app.include_router(admin_router)
 app.include_router(metrics_router)
+app.router.routes.append(Route("/mcp", McpEndpoint()))
 app.mount("/dashboard", StaticFiles(directory=Path(__file__).parent / "static", html=True))
 
 

@@ -10,14 +10,16 @@ An OpenAI-compatible LLM gateway for Tomato's product teams. Built for India AI 
 
 | Item | Status |
 | --- | --- |
-| M1 Gateway: streaming, tool calls, several providers, per-team keys | Built, tested against fake providers |
-| M2 Routing and resilience | Built, tested against fake providers: three policies, retries with backoff, fallback, circuit breaker and the chaos header |
-| M3 Budgets and rate limits | Built, tested against fake providers: requests per minute per key, monthly rupee and token budgets per team, clear 429 errors |
-| M4 Semantic cache | Built, tested against fake providers: a local embedding model, a threshold and expiry time per team, answers never shared between teams. Hits and misses are recorded per request; the hit rate is on the dashboard |
-| M5 Guardrails | Built, tested against fake providers: phone, email, Aadhaar and PAN hidden before the provider and the traces, blocked topics per team, JSON schema check with one repair try |
-| M6 Prompt registry and evals | Built, tested against fake providers: versions with variables, datasets with three graders, versions compared across models on accuracy, latency and cost, promote or roll back with one click or call |
+| M1 Gateway: streaming, tool calls, several providers, per-team keys | Built, tested with real and fake providers |
+| M2 Routing and resilience | Built, tested with real and fake providers: three policies, retries with backoff, fallback, circuit breaker and the chaos header |
+| M3 Budgets and rate limits | Built, tested with real and fake providers: requests per minute per key, monthly rupee and token budgets per team, clear 429 errors |
+| M4 Semantic cache | Built, tested with real and fake providers: a local embedding model, a threshold and expiry time per team, answers never shared between teams. Hits and misses are recorded per request; the hit rate is on the dashboard |
+| M5 Guardrails | Built, tested with real and fake providers: phone, email, Aadhaar and PAN hidden before the provider and the traces, blocked topics per team, JSON schema check with one repair try |
+| M6 Prompt registry and evals | Built, tested with real and fake providers: versions with variables, datasets with three graders, versions compared across models on accuracy, latency and cost, promote or roll back with one click or call |
 | M7 Observability | Built: every request is traced, and the dashboard shows p50 and p95 latency, error rate, spend by team, cache hit rate and each provider call |
-| M8 Refund agent | Built, tested against fake providers: looks up mock orders and issues refunds, with every model call going through the gateway and traced |
+| M8 Refund agent | Built, tested with real and fake providers: looks up mock orders and issues refunds, with every model call going through the gateway and traced |
+| Bonus: MCP server | Built: an AI assistant can ask about spend, speed, failed requests and prompt versions, at `/mcp` |
+| Bonus: Hindi personal details | Built: Hindi digits, and numbers written as words in Hindi, Hinglish or English, such as "nau aath saat" |
 
 ## Run it
 
@@ -74,6 +76,16 @@ curl localhost:8001/api/agent/refund -d '{"message": "My biryani came cold. Orde
 
 The answer shows each tool call and the trace id of each model call. Send its `session_id` back to continue the conversation.
 
+## Ask an AI assistant about the gateway
+
+`/mcp` is an MCP server with four tools: `usage_summary`, `find_requests`, `explain_request` and `compare_prompt_versions`. They only read, and take the same tokens as the dashboard. To add it to Claude Code:
+
+```sh
+claude mcp add --transport http tomato https://16-4-95-30.sslip.io/mcp --header "Authorization: Bearer tomato-viewer"
+```
+
+Then ask something like "Which team spent the most today, and why did its last request fail?"
+
 ## Run the tests
 
 The tests need two local services:
@@ -115,3 +127,4 @@ Every question is different, so each request goes through the whole path: limits
 | 23 Dec 2026 | Claude Code built the dashboard and admin screens | Tests of the numbers behind it, and screenshots of every page in light, dark and phone width |
 | 23 Dec 2026 | Claude Code tested Gemini and Groq on the live link, and found that 2 of 19 Groq answers were empty | The gateway now moves on to the next provider, with tests for plain and streamed replies |
 | 23 Dec 2026 | Claude Code wrote the load test, which showed that the cache search was slow and could match two questions that differ by one word | Timed each step, then fixed both: new tests for swapped words, and the same load test before and after |
+| 23 Dec 2026 | Claude Code added the MCP server and hiding of numbers written as words | Tests with the official MCP client, and Hindi, Hinglish and English examples. A speed check found that very long words froze the email search; fixed, with a test |

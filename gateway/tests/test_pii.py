@@ -1,4 +1,5 @@
 import json
+import time
 from collections import Counter
 
 import pytest
@@ -31,6 +32,11 @@ def hide(text: str) -> str:
         ("PAN ABCDE1234F", "PAN [PAN]"),
         ("pan is abcpk1234f, ok", "pan is [PAN], ok"),
         ("9876543210, a@b.in", "[PHONE], [EMAIL]"),
+        ("मेरा नंबर नौ आठ सात छह पाँच चार तीन दो एक शून्य है", "मेरा नंबर [PHONE] है"),
+        ("नौ, आठ, सात, छः, पांच, चार, तीन, दो, एक, शून्य।", "[PHONE]।"),
+        ("mera number nau aath 7 6 5 char teen do ek zero hai", "mera number [PHONE] hai"),
+        ("nine eight double seven six five four three two one", "[PHONE]"),
+        ("मेरा आधार दो तीन चार पाँच छह सात आठ नौ एक दो तीन चार है", "मेरा आधार [AADHAAR] है"),
     ],
 )
 def test_personal_details_are_hidden(text, expected):
@@ -58,6 +64,10 @@ def test_personal_details_are_hidden(text, expected):
         "98765432101",
         "Rs 7000 for 2 plates",
         "0.9876543210",
+        "ऑर्डर नंबर नौ आठ सात छह पाँच चार तीन दो एक शून्य",
+        "आर्डर आईडी ९८७६५४३२१० कहाँ है",
+        "do teen din mein milega, ek do teen char",
+        "one two three four five six seven eight nine ten",
     ],
 )
 def test_other_numbers_are_kept(text):
@@ -100,3 +110,10 @@ def test_every_part_of_a_request_is_covered():
     }
     assert messages[2]["tool_calls"][0]["id"] == messages[3]["tool_call_id"] == "call_9876543210"
     assert body["user"] == "a@b.in"  # the original is not changed
+
+
+@pytest.mark.parametrize("part", ["a", "9", "ek-", "a.", "nau ", "9876543210 "])
+def test_long_text_does_not_freeze_the_gateway(part):
+    started = time.perf_counter()
+    hide(part * 20_000)
+    assert time.perf_counter() - started < 1

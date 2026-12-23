@@ -12,6 +12,7 @@ dependencies = [
     "onnxruntime>=1.32.0",
     "tokenizers<1",
     "numpy>=2.5.5",
+    "mcp>=2.4,<3",
 ]
 
 [dependency-groups]

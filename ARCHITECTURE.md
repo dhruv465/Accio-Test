@@ -95,10 +95,9 @@ Real tests showed that a model that thinks first can use up its token limit and 
 - **Everything else must be identical:** the team, model, system prompt, earlier messages, settings and blocked topics. Only the last question may differ.
 - **Swapped words are a miss.** In a long question, changing "chicken" to "paneer" hardly moves the vector, so `same_meaning` also compares what the questions are about. This misses some good matches, such as "reset" and "change" my password. A wrong answer is worse than a second model call.
 - **An extra detail can still slip through.** "Refund policy" and "refund policy for groceries" can match if their vectors are close enough. A team can raise its threshold, or send `X-Tomato-Cache: skip`.
-- **A search compares at most the newest 2,000 answers** for the same team and context, so it stays fast as the table grows.
+- **A search compares at most the newest 2,000 answers** for the same team and context, so it stays fast as the table grows. A team with more different questions than that per hour would need an approximate vector index.
 - **Never cached:** requests with tools, hidden personal details or a chaos header, questions over 128 tokens, and answers that were cut off.
 - **The embedding model runs inside the gateway** (all-MiniLM-L6-v2, 80 MB). It took about 2 ms for a short question on a development machine, and needs no network call. It is trained mostly on English, so Hindi questions will match less often.
-- **The search compares every stored answer** for the same team and context, which an index keeps to a short list. A team with very many different questions would need an approximate vector index.
 - **A hit still counts towards requests per minute**, but costs no money and reports zero tokens.
 
 ## Prompts and evals
@@ -133,8 +132,15 @@ Real tests showed that a model that thinks first can use up its token limit and 
 - **Percentiles are worked out from raw traces** on each view. This is exact, but it slows down with millions of rows. The next step would be totals saved per minute.
 - **Two access tokens:** the admin one can change things, and the viewer one can only look.
 
+## MCP server
+
+- **It shows the dashboard's numbers to an AI assistant.** Both call the same functions in `metrics.py`, so they cannot disagree.
+- **Every tool only reads.** An assistant can be misled by text it reads elsewhere, so it gets no tool that changes a team, a prompt or a budget. Traces hold no prompt or reply text, so there is nothing private to leak.
+- **It keeps no session** between calls, so a gateway restart does not disturb anyone. Calls from web pages, which carry an `Origin` header, are refused.
+
 ## Known limits
 
+- Names and postal addresses are not hidden, in Hindi or in English. Finding them needs a language model, which would slow every request.
 - Spend totals live only in Redis. They survive a restart, but losing the Redis volume resets them.
 - `speed_rank` and `quality_rank` in `config/models.json` are starting guesses, not measurements.
 - Prices in that file are set by hand and must be checked against each provider's page. The exchange rate is the [Federal Reserve figure](https://fred.stlouisfed.org/graph/?id=DEXINUS) for 11 December 2026.

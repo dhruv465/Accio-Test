@@ -112,6 +112,12 @@ async def main() -> None:
 
     limits = httpx.Limits(max_connections=None, max_keepalive_connections=None)
     async with httpx.AsyncClient(timeout=30, limits=limits) as client:
+        for _ in range(60):  # a new stack takes a few seconds to start
+            try:
+                await client.get(f"{GATEWAY}/healthz")
+                break
+            except httpx.TransportError:
+                await asyncio.sleep(1)
         settings = {"rpm": 1_000_000, "budget_inr": 1_000_000}
         team = (await client.post(f"{GATEWAY}/api/eval/team", json=settings)).raise_for_status()
         headers = {"Authorization": f"Bearer {team.json()['api_key']}"}

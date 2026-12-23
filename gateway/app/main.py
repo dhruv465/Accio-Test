@@ -9,9 +9,11 @@ from pathlib import Path
 
 import asyncpg
 import httpx
+import orjson
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from httpx_aiohttp import AiohttpTransport
 from redis.asyncio import Redis
 from starlette.routing import Route
 
@@ -38,6 +40,8 @@ logging.basicConfig(level=logging.INFO)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger("gateway")
 
+POOL = httpx.Limits(max_connections=200)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -46,7 +50,8 @@ async def lifespan(app: FastAPI):
         log.warning("fewer than 2 providers have keys, so fallback cannot work")
     async with (
         asyncpg.create_pool(settings.database_url, min_size=2, max_size=10) as pool,
-        httpx.AsyncClient(limits=httpx.Limits(max_connections=200)) as client,
+        # aiohttp reads streams with about half the processor time of httpx on its own.
+        httpx.AsyncClient(transport=AiohttpTransport(limits=POOL)) as client,
         # Short timeouts: a stuck Redis must not hold anything up for long.
         Redis.from_url(settings.redis_url, socket_timeout=1, socket_connect_timeout=1) as redis,
     ):
@@ -293,7 +298,7 @@ async def to_sse(
     team: Team,
     lookup: Lookup | None,
     state,
-) -> AsyncIterator[str]:
+) -> AsyncIterator[str | bytes]:
     show_usage = wants_usage(body)
     usage = first.get("usage")
     chunks = 1
@@ -340,10 +345,10 @@ def wants_usage(body: dict) -> bool:
     return bool((body.get("stream_options") or {}).get("include_usage"))
 
 
-def sse_event(chunk: dict, show_usage: bool) -> str:
+def sse_event(chunk: dict, show_usage: bool) -> bytes:
     """We always request usage upstream, so hide it from clients that did not ask for it."""
     if not show_usage and "usage" in chunk:
         if not chunk.get("choices"):
-            return ""
+            return b""
         chunk = {k: v for k, v in chunk.items() if k != "usage"}
-    return f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
+    return b"data: " + orjson.dumps(chunk) + b"\n\n"

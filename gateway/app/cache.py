@@ -225,7 +225,7 @@ class SemanticCache:
 
 
 def as_vector(embedding: np.ndarray) -> str:
-    return "[" + ",".join(f"{x:.6f}" for x in embedding) + "]"
+    return "[" + ",".join(f"{x:.6f}" for x in embedding.tolist()) + "]"
 
 
 def as_reply(hit: Hit) -> dict:

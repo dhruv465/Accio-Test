@@ -5,6 +5,7 @@ import re
 from collections.abc import AsyncIterator
 
 import httpx
+import orjson
 
 from .config import Model, ProviderConfig
 
@@ -117,7 +118,7 @@ class Provider:
                 data = line[5:].strip()
                 if data == "[DONE]":
                     return
-                chunk = json.loads(data)
+                chunk = orjson.loads(data)
                 if "error" in chunk:
                     raise ProviderError(f"{self.name}: error inside the stream")
                 yield chunk

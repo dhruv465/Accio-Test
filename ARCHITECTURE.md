@@ -97,7 +97,7 @@ Real tests showed that a model that thinks first can use up its token limit and 
 - **An extra detail can still slip through.** "Refund policy" and "refund policy for groceries" can match if their vectors are close enough. A team can raise its threshold, or send `X-Tomato-Cache: skip`.
 - **A search compares at most the newest 2,000 answers** for the same team and context, so it stays fast as the table grows. A team with more different questions than that per hour would need an approximate vector index.
 - **Never cached:** requests with tools, hidden personal details or a chaos header, questions over 128 tokens, and answers that were cut off.
-- **The embedding model runs inside the gateway** (all-MiniLM-L6-v2, 80 MB). It took about 2 ms for a short question on a development machine, and needs no network call. It is trained mostly on English, so Hindi questions will match less often.
+- **The embedding model runs inside the gateway** (all-MiniLM-L6-v2, with 8-bit weights, 23 MB). It takes about 2 ms of processor time per question, and needs no network call. It is trained mostly on English, so Hindi questions will match less often.
 - **A hit still counts towards requests per minute**, but costs no money and reports zero tokens.
 
 ## Prompts and evals

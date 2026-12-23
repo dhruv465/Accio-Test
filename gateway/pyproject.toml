@@ -13,6 +13,8 @@ dependencies = [
     "tokenizers<1",
     "numpy>=2.5.5",
     "mcp>=2.4,<3",
+    "httpx-aiohttp>=0.3.0",
+    "orjson>=3.13.0",
 ]
 
 [dependency-groups]

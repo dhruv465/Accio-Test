@@ -95,7 +95,8 @@ The tests need two local services:
 
 ```sh
 cd gateway && uv sync
-uv run python get_model.py ../model   # once: the embedding model for the cache, 80 MB
+# once: the embedding model for the cache
+uv run --no-project --with onnx==1.24.0 --with onnxruntime==1.32.0 python get_model.py ../model
 uv run pytest
 ```
 
@@ -128,3 +129,4 @@ Every question is different, so each request goes through the whole path: limits
 | 23 Dec 2026 | Claude Code tested Gemini and Groq on the live link, and found that 2 of 19 Groq answers were empty | The gateway now moves on to the next provider, with tests for plain and streamed replies |
 | 23 Dec 2026 | Claude Code wrote the load test, which showed that the cache search was slow and could match two questions that differ by one word | Timed each step, then fixed both: new tests for swapped words, and the same load test before and after |
 | 23 Dec 2026 | Claude Code added the MCP server and hiding of numbers written as words | Tests with the official MCP client, and Hindi, Hinglish and English examples. A speed check found that very long words froze the email search; fixed, with a test |
+| 23 Dec 2026 | Claude Code cut the gateway's processor use by about 45% after the first load test missed its target | A profile of the gateway under load, the same test before and after each change, and a comparison of the small and full embedding models on 33 question pairs |

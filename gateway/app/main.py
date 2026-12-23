@@ -37,6 +37,7 @@ from .pii import redact_request
 from .prompts import PromptStore
 from .providers import Provider, ProviderError
 from .routing import Router, parse_chaos
+from .spend_cap import SpendCap
 from .teams import Team, TeamStore
 from .traces import Trace, TraceQueue
 
@@ -59,7 +60,15 @@ async def lifespan(app: FastAPI):
         # Short timeouts: a stuck Redis must not hold anything up for long.
         Redis.from_url(settings.redis_url, socket_timeout=1, socket_connect_timeout=1) as redis,
     ):
-        providers = {name: Provider(cfg, client) for name, cfg in settings.providers.items()}
+        app.state.caps = {
+            name: SpendCap(pool, name, cfg.spend_cap_usd)
+            for name, cfg in settings.providers.items()
+            if cfg.spend_cap_usd is not None
+        }
+        providers = {
+            name: Provider(cfg, client, app.state.caps.get(name))
+            for name, cfg in settings.providers.items()
+        }
         app.state.settings = settings
         app.state.teams = TeamStore(pool)
         app.state.router = Router(providers, settings.models)
@@ -101,6 +110,8 @@ async def lifespan(app: FastAPI):
                 await app.state.experiments.drain()
                 await app.state.limits.drain()
                 await app.state.cache.drain()
+                for cap in app.state.caps.values():
+                    await cap.drain()
                 await app.state.traces.queue.join()
         except TimeoutError:
             log.warning("shut down before all costs and traces were saved")

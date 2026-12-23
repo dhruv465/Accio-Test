@@ -36,7 +36,14 @@ router = APIRouter(prefix="/api/admin", dependencies=[Depends(require_reader)])
 
 @router.get("/metrics")
 async def metrics(request: Request, hours: Annotated[int, Query(ge=1, le=720)] = 24) -> dict:
-    return await read_metrics(request.app.state.teams.pool, hours)
+    state = request.app.state
+    data = await read_metrics(state.teams.pool, hours)
+    spent = dict(await state.teams.pool.fetch("SELECT provider, micro_usd FROM provider_spend"))
+    data["caps"] = [
+        {"provider": name, "spent_usd": spent.get(name, 0) / 1e6, "cap_usd": cap.cap / 1e6}
+        for name, cap in state.caps.items()
+    ]
+    return data
 
 
 async def read_metrics(pool: asyncpg.Pool, hours: int) -> dict:

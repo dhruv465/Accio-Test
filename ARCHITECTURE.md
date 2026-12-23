@@ -75,6 +75,8 @@ Real tests showed that a model that thinks first can use up its token limit and 
 - **Parallel requests cannot race.** All checks run in one Lua script, which Redis never interrupts.
 - **A team can go over by its last request.** We refuse a request when nothing is left, not when the estimate is larger than what is left. Otherwise a small budget could refuse requests that would have fitted.
 - **If Redis is down, requests go through unchecked.** Stopping all 40 teams seemed worse. The spend caps on the provider accounts are the backstop.
+- **fal has a hard stop of $4.50 in total.** `spend_cap.py` adds the most a call could cost before it is sent, and swaps it for the real cost afterwards. If the real cost never arrives, the higher number stays, so a mistake can only stop us too early. At the cap, or if Postgres cannot confirm it, requests go to the other provider. The count is in Postgres, because losing it would lift the cap. It covers only calls made through this gateway, not other uses of the same key.
+- **With a cap, only known request fields are sent.** fal passes requests on to OpenRouter, where extra fields can switch on dearer models or paid web searches.
 - **When the provider reports no usage**, for example because the client left, the tokens are estimated and the trace says so.
 - **Test teams share a daily cap** (`EVAL_DAILY_INR`), because anyone can create one.
 

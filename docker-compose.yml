@@ -5,7 +5,7 @@ x-gateway: &gateway
     DATABASE_URL: postgresql://tomato:${POSTGRES_PASSWORD:?set it in .env}@postgres:5432/tomato
     GEMINI_API_KEY: ${GEMINI_API_KEY:-}
     OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-    GROQ_API_KEY: ${GROQ_API_KEY:-}
+    FAL_KEY: ${FAL_KEY:-}
     EVAL_HOOKS_ENABLED: ${EVAL_HOOKS_ENABLED:-false}
     EVAL_DAILY_INR: ${EVAL_DAILY_INR:-200}
     ADMIN_TOKEN: ${ADMIN_TOKEN:-}

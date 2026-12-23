@@ -120,6 +120,7 @@ async function overview() {
       tile("Spend", inr(t.cost_inr), `${t.tokens.toLocaleString()} tokens`),
       tile("Cache hit rate", share(t.cache_hits, t.cache_lookups), `${t.cache_hits} of ${t.cache_lookups} lookups`),
       tile("Switched provider", t.fell_back.toLocaleString(), "requests saved by fallback"),
+      ...data.caps.map((c) => tile(`Total spent on ${c.provider}`, `$${c.spent_usd.toFixed(c.spent_usd < 1 ? 4 : 2)}`, `stops at $${c.cap_usd.toFixed(2)}, since the start`)),
     ),
     h("div", { className: "pair" },
       lineChart({

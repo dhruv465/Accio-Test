@@ -12,6 +12,7 @@ services:
     environment:
       GROQ_API_KEY: fake
       GROQ_BASE_URL: ${FAKE_LLM_URL:-http://fake-llm:9000}
+      FAL_KEY: ""
       GEMINI_API_KEY: ""
       OPENAI_API_KEY: ""
       EVAL_HOOKS_ENABLED: "true"

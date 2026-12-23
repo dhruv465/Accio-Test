@@ -25,7 +25,7 @@ An OpenAI-compatible LLM gateway for Tomato's product teams. Built for India AI 
 
 ## Run it
 
-You need Docker and keys for at least two of Gemini, OpenAI and Groq.
+You need Docker and keys for at least two of Gemini, fal, OpenAI and Groq. The live link uses fal (GPT-6 Luna) and Gemini (3.5 Flash-Lite). fal stops at a total of $4.50: see `spend_cap_usd` in `config/models.json`. To use Groq, also add `GROQ_API_KEY` to `docker-compose.yml`.
 
 ```sh
 cp .env.example .env   # then fill it in
@@ -61,7 +61,7 @@ A='Authorization: Bearer <ADMIN_TOKEN>'; T=localhost:8000/api/admin/teams
 curl -H "$A" $T -d '{"name": "support"}'                      # returns {"id": 1, "api_key": "tmt_..."}
 curl -H "$A" $T/1/prompts -d '{"name": "is-refund", "messages": [{"role": "user", "content": "Is this a refund request? Answer yes or no. {{text}}"}]}'
 curl -H "$A" $T/1/datasets -d '{"name": "refunds", "grader": "exact", "items": [{"variables": {"text": "money back"}, "expected": "yes"}]}'
-curl -H "$A" $T/1/evals -d '{"prompt": "is-refund", "dataset": "refunds", "versions": [1], "models": ["gemini-3.5-flash-lite", "openai/gpt-oss-20b"]}'
+curl -H "$A" $T/1/evals -d '{"prompt": "is-refund", "dataset": "refunds", "versions": [1], "models": ["gemini-3.5-flash-lite", "openai/gpt-6-luna"]}'
 curl -H "$A" $T/1/evals/1                                     # accuracy, latency and cost
 curl -H "$A" $T/1/prompts/is-refund/promote -d '{"version": 1}'
 ```
@@ -74,7 +74,7 @@ Start an experiment on the dashboard's Experiments page, or through the API:
 
 ```sh
 curl localhost:8000/api/admin/teams/1/experiments -H "Authorization: Bearer $ADMIN_TOKEN" \
-  -d '{"kind": "ab", "model_a": "openai/gpt-oss-20b", "model_b": "gemini-3.5-flash-lite", "percent": 30}'
+  -d '{"kind": "ab", "model_a": "openai/gpt-6-luna", "model_b": "gemini-3.5-flash-lite", "percent": 30}'
 ```
 
 With `"kind": "shadow"` and no `model_a`, callers keep getting the normal answer and model B only gets a copy. Send `user` in a chat request to keep each person on one model. Your app can rate an answer with the team's key: `POST /v1/feedback {"request_id": "<X-Request-Id>", "good": true}`.
@@ -161,3 +161,4 @@ Results on the live server (AWS t3.small, 2 shared CPUs, 2 GB) on 23 December 20
 | 23 Dec 2026 | Claude Code cut the gateway's processor use by about 45% after the first load test missed its target | A profile of the gateway under load, the same test before and after each change, and a comparison of the small and full embedding models on 33 question pairs |
 | 23 Dec 2026 | Claude Code added A/B routing and shadow traffic | Tests of the split on 5,000 users, fallback, ratings, a slow and a failing shadow model, and screenshots of the page |
 | 23 Dec 2026 | Claude Code repeated the load test from a second server, and found that a few costs were lost when Redis was slow to answer | Processor figures for each second on both servers. Costs are now sent again, with a test that they are counted only once |
+| 23 Dec 2026 | Claude Code replaced Groq with fal, and added a hard stop on what the gateway can spend there | Tests with parallel calls near the cap, failed calls, a call whose cost is never reported, and the database being down |

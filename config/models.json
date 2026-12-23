@@ -11,6 +11,13 @@
       "api_key_env": "OPENAI_API_KEY",
       "max_tokens_field": "max_completion_tokens"
     },
+    "fal": {
+      "base_url": "https://fal.run/openrouter/router/openai/v1",
+      "api_key_env": "FAL_KEY",
+      "auth_scheme": "Key",
+      "max_tokens_field": "max_tokens",
+      "spend_cap_usd": 4.5
+    },
     "groq": {
       "base_url": "https://api.groq.com/openai/v1",
       "api_key_env": "GROQ_API_KEY",
@@ -20,6 +27,8 @@
   "models": [
     {"name": "gemini-3.5-flash-lite", "provider": "gemini", "input_usd_per_million": 0.30, "output_usd_per_million": 2.50, "speed_rank": 2, "quality_rank": 3},
     {"name": "gpt-6-luna", "provider": "openai", "input_usd_per_million": 0.10, "output_usd_per_million": 0.50, "speed_rank": 3, "quality_rank": 1},
+    {"name": "openai/gpt-6-luna", "provider": "fal", "input_usd_per_million": 0.10, "output_usd_per_million": 0.50, "speed_rank": 3, "quality_rank": 1,
+     "defaults": {"reasoning_effort": "low"}},
     {"name": "openai/gpt-oss-20b", "provider": "groq", "input_usd_per_million": 0.075, "output_usd_per_million": 0.30, "speed_rank": 1, "quality_rank": 2,
      "defaults": {"reasoning_effort": "low", "include_reasoning": false}}
   ]

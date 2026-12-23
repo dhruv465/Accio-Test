@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
-from .config import Model
+from .config import Model, count_tokens
 
 log = logging.getLogger("gateway.traces")
 
@@ -75,16 +75,10 @@ class Trace:
         if not usage:
             return
         # Adds up, because topic checks and JSON repairs are extra calls in the same request.
-        prompt = usage.get("prompt_tokens") or 0
-        # Some providers count hidden reasoning only in the total. It is billed as output.
-        total = usage.get("total_tokens") or 0
-        completion = max(usage.get("completion_tokens") or 0, total - prompt)
-        usd = (
-            prompt * model.input_usd_per_million + completion * model.output_usd_per_million
-        ) / 1_000_000
+        prompt, completion = count_tokens(usage)
         self.prompt_tokens = (self.prompt_tokens or 0) + prompt
         self.completion_tokens = (self.completion_tokens or 0) + completion
-        self.cost_inr = round((self.cost_inr or 0) + usd * inr_per_usd, 8)
+        self.cost_inr = round((self.cost_inr or 0) + model.usage_usd(usage) * inr_per_usd, 8)
 
     def add_empty_answers(self, models: list[Model], inr_per_usd: float) -> None:
         """An empty answer was replaced by another provider's, but its tokens are still billed."""

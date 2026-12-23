@@ -12,6 +12,8 @@ class ProviderConfig:
     base_url: str
     api_key: str
     max_tokens_field: str
+    auth_scheme: str = "Bearer"
+    spend_cap_usd: float | None = None  # stop using this provider at this total
 
 
 @dataclass(frozen=True)
@@ -24,6 +26,22 @@ class Model:
     quality_rank: int
     # Settings this model needs, sent unless the caller chose a value.
     defaults: dict = field(default_factory=dict)
+
+    def usd(self, prompt_tokens: int, reply_tokens: int) -> float:
+        return (
+            prompt_tokens * self.input_usd_per_million + reply_tokens * self.output_usd_per_million
+        ) / 1_000_000
+
+    def usage_usd(self, usage: dict) -> float:
+        return self.usd(*count_tokens(usage))
+
+
+def count_tokens(usage: dict) -> tuple[int, int]:
+    """Prompt and reply tokens, from what the provider reported."""
+    prompt = usage.get("prompt_tokens") or 0
+    # Some providers count hidden reasoning only in the total. It is billed as output.
+    total = usage.get("total_tokens") or 0
+    return prompt, max(usage.get("completion_tokens") or 0, total - prompt)
 
 
 @dataclass(frozen=True)
@@ -50,7 +68,14 @@ def load_settings() -> Settings:
             continue  # no key means the provider is switched off
         # <NAME>_BASE_URL lets tests point a provider at a local fake.
         base_url = os.environ.get(f"{name.upper()}_BASE_URL", item["base_url"])
-        providers[name] = ProviderConfig(name, base_url, api_key, item["max_tokens_field"])
+        providers[name] = ProviderConfig(
+            name,
+            base_url,
+            api_key,
+            item["max_tokens_field"],
+            item.get("auth_scheme", "Bearer"),
+            item.get("spend_cap_usd"),
+        )
 
     models = [Model(**item) for item in catalogue["models"] if item["provider"] in providers]
     return Settings(

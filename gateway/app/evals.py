@@ -121,6 +121,7 @@ class EvalRunner:
             trace.status = "error"
             error = trace.error_code = exc.body["error"]["code"]
         finally:
+            trace.add_empty_answers(self.router.models, self.inr_per_usd)
             if hold:
                 tokens = (trace.prompt_tokens or 0) + (trace.completion_tokens or 0)
                 self.limits.settle(hold, trace.cost_inr or 0, tokens)

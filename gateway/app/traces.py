@@ -76,6 +76,12 @@ class Trace:
         self.completion_tokens = (self.completion_tokens or 0) + completion
         self.cost_inr = round((self.cost_inr or 0) + usd * inr_per_usd, 8)
 
+    def add_empty_answers(self, models: list[Model], inr_per_usd: float) -> None:
+        """An empty answer was replaced by another provider's, but its tokens are still billed."""
+        by_name = {m.name: m for m in models}
+        for call in self.calls + self.guard_calls:
+            self.add_usage(call.get("usage"), by_name[call["model"]], inr_per_usd)
+
 
 class TraceQueue:
     def __init__(self, redis: Redis):

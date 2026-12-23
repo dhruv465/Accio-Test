@@ -23,8 +23,11 @@ async def test_metrics_tell_failures_from_refusals(http, redis, team: AdminTeam)
         assert sum(s["requests"] for s in data["steps"]) == data["total"]["requests"]
         return data
 
-    before = (await numbers())["total"]
     hello = [{"role": "user", "content": "hello"}]
+    # Traces from earlier tests may still be waiting. Once this one is saved, so are they.
+    first = await team.ask(messages=hello)
+    await saved(redis, first.headers["x-request-id"])
+    before = (await numbers())["total"]
     await team.ask(messages=hello)
     wrong = {"type": "json_schema", "json_schema": {"name": "x", "schema": {"$ref": "nope:x"}}}
     fake_provider.replies[:] = ["{}"]
@@ -38,7 +41,7 @@ async def test_metrics_tell_failures_from_refusals(http, redis, team: AdminTeam)
     assert change == {"requests": 3, "refused": 1, "failed": 1}
     name = await app.state.teams.pool.fetchval("SELECT name FROM teams WHERE id = $1", team.id)
     row = next(t for t in data["teams"] if t["name"] == name)
-    assert (row["requests"], row["refused"], row["failed"]) == (3, 1, 1)
+    assert (row["requests"], row["refused"], row["failed"]) == (4, 1, 1)
     assert row["cost_inr"] > 0 and row["p95_ms"] > 0
 
     url = f"/api/admin/traces?team={name}&only=problems"

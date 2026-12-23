@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 
 import httpx
 
-from .config import ProviderConfig
+from .config import Model, ProviderConfig
 
 # Longest silence we accept from a provider: before the reply, or between streamed chunks.
 TIMEOUT = httpx.Timeout(20.0, connect=3.0)
@@ -21,6 +21,7 @@ class ProviderError(Exception):
     retryable: a second try on the same provider could work.
     retry_after: how many seconds the provider asked us to wait, if it said.
     caller_fault: the request itself is bad, so no provider would accept it.
+    usage: tokens we still pay for. Set only when the provider worked but gave an empty answer.
     """
 
     def __init__(
@@ -29,11 +30,13 @@ class ProviderError(Exception):
         retryable: bool = False,
         retry_after: float | None = None,
         caller_fault: bool = False,
+        usage: dict | None = None,
     ):
         super().__init__(message)
         self.retryable = retryable
         self.retry_after = retry_after
         self.caller_fault = caller_fault
+        self.usage = usage
 
 
 class Provider:
@@ -42,8 +45,8 @@ class Provider:
         self.config = config
         self.client = client
 
-    def build_body(self, request: dict, model: str) -> dict:
-        body = {**request, "model": model}
+    def build_body(self, request: dict, model: Model) -> dict:
+        body = {**model.defaults, **request, "model": model.name}
 
         limit = body.pop("max_completion_tokens", None) or body.get("max_tokens")
         body.pop("max_tokens", None)
@@ -88,7 +91,7 @@ class Provider:
             )
         return response
 
-    async def complete(self, request: dict, model: str) -> dict:
+    async def complete(self, request: dict, model: Model) -> dict:
         response = await self._send(self.build_body(request, model), stream=False)
         try:
             data = response.json()
@@ -96,9 +99,15 @@ class Provider:
             raise ProviderError(f"{self.name}: reply was not JSON") from exc
         if not isinstance(data, dict) or not data.get("choices"):
             raise ProviderError(f"{self.name}: reply had no choices")
+        if not any(has_answer(choice.get("message")) for choice in data["choices"]):
+            raise self.empty_answer(data.get("usage"))
         return data
 
-    async def stream(self, request: dict, model: str) -> AsyncIterator[dict]:
+    def empty_answer(self, usage: dict | None) -> ProviderError:
+        """Models that think first can use up the token limit before they write anything."""
+        return ProviderError(f"{self.name}: empty answer", usage=usage or {})
+
+    async def stream(self, request: dict, model: Model) -> AsyncIterator[dict]:
         """Yield parsed chunks. Raises ProviderError if the stream breaks or ends early."""
         response = await self._send(self.build_body(request, model), stream=True)
         try:
@@ -117,6 +126,12 @@ class Provider:
             raise ProviderError(f"{self.name}: {type(exc).__name__}") from exc
         finally:
             await response.aclose()
+
+
+def has_answer(message: dict | None) -> bool:
+    """For a whole message or one streamed piece."""
+    message = message or {}
+    return any(message.get(k) for k in ("content", "tool_calls", "function_call", "refusal"))
 
 
 async def _error_code(response: httpx.Response) -> str:

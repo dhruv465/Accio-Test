@@ -11,7 +11,7 @@ from typing import TypeVar
 from .breaker import CircuitBreaker
 from .config import Model
 from .errors import all_providers_failed, bad_request
-from .providers import Provider, ProviderError
+from .providers import Provider, ProviderError, has_answer
 
 log = logging.getLogger("gateway.routing")
 T = TypeVar("T")
@@ -60,7 +60,7 @@ class Router:
         """`only` names the one model to use, with no fallback."""
 
         async def call(model: Model) -> dict:
-            return await self.providers[model.provider].complete(request, model.name)
+            return await self.providers[model.provider].complete(request, model)
 
         reply, model, _ = await self._first_success(request, policy, failing, calls, call, only)
         return reply, model
@@ -70,16 +70,19 @@ class Router:
     ) -> tuple[dict, AsyncIterator[dict], Model]:
         """Return the first chunk, the rest of the stream, and who served it.
 
-        We can only switch provider before the client has seen anything. So we wait for the
-        first chunk here, and the caller sends nothing until this returns.
+        We can only switch provider before the client has seen anything. So we wait here until
+        the model has really started its answer, and the caller sends nothing until this returns.
         """
 
         async def call(model: Model) -> tuple[dict, AsyncIterator[dict]]:
-            chunks = self.providers[model.provider].stream(request, model.name)
-            try:
-                return await anext(chunks), chunks
-            except StopAsyncIteration:
-                raise ProviderError(f"{model.provider}: empty stream") from None
+            provider = self.providers[model.provider]
+            chunks = provider.stream(request, model)
+            waiting: list[dict] = []
+            async for chunk in chunks:
+                waiting.append(chunk)
+                if any(has_answer(c.get("delta")) for c in chunk.get("choices") or []):
+                    return waiting[0], _join(waiting[1:], chunks)
+            raise provider.empty_answer(next((c["usage"] for c in waiting if c.get("usage")), None))
 
         (first, chunks), model, breaker = await self._first_success(
             request, policy, failing, calls, call
@@ -121,7 +124,11 @@ class Router:
                     record["error"] = str(exc)
                     if exc.caller_fault:
                         raise bad_request("The provider rejected this request as invalid.") from exc
-                    breaker.failure()
+                    if exc.usage is None:
+                        breaker.failure()
+                    else:
+                        breaker.success()  # the provider is up, it just had nothing to say
+                        record["usage"] = exc.usage
                     delay = retry_delay(exc, retry)
                     if delay is None:
                         break
@@ -140,6 +147,16 @@ def retry_delay(exc: ProviderError, retry: int) -> float | None:
         return exc.retry_after if exc.retry_after <= MAX_RETRY_AFTER else None
     # The wait doubles each time. The random part stops many callers retrying in step.
     return BACKOFF_SECONDS * 2**retry * random.uniform(0.5, 1.5)
+
+
+async def _join(waiting: list[dict], chunks: AsyncIterator[dict]) -> AsyncIterator[dict]:
+    try:
+        for chunk in waiting:
+            yield chunk
+        async for chunk in chunks:
+            yield chunk
+    finally:
+        await chunks.aclose()
 
 
 async def _report_break(

@@ -2,7 +2,7 @@
 
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -22,6 +22,8 @@ class Model:
     output_usd_per_million: float
     speed_rank: int
     quality_rank: int
+    # Settings this model needs, sent unless the caller chose a value.
+    defaults: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

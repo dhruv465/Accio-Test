@@ -6,6 +6,7 @@ import pytest
 from app.breaker import COOLDOWN_SECONDS, FAILURE_LIMIT, CircuitBreaker
 from app.main import app
 from app.providers import _error_code
+from app.traces import Trace
 
 from . import fake_provider
 
@@ -140,3 +141,26 @@ async def test_provider_error_code_is_kept_but_not_its_message():
     assert await reason(gemini) == " RESOURCE_EXHAUSTED"
     assert await reason({"error": message}) == ""
     assert await reason([]) == ""
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_empty_answer_moves_on_and_is_still_paid_for(ask, stream):
+    fake_provider.modes["groq"] = "empty"
+    for _ in range(FAILURE_LIMIT + 1):
+        response = await ask(stream=stream)
+        assert response.headers["x-tomato-provider"] == "gemini"
+        assert "hi" in response.text and "from gemini" in response.text
+    assert called()[-2:] == ["groq", "gemini"]  # the breaker stays closed, as groq is up
+    trace = Trace(1, "auto", "cheapest", stream, calls=[])
+    trace.calls = [{"model": "openai/gpt-oss-20b", "usage": fake_provider.USAGE}]
+    trace.add_empty_answers(app.state.settings.models, 90)
+    assert trace.prompt_tokens == 11 and trace.cost_inr > 0
+
+
+async def test_model_defaults_give_way_to_the_caller(ask):
+    await ask()
+    await ask(reasoning_effort="high")
+    sent = [body["reasoning_effort"] for body in fake_provider.seen]
+    assert sent == ["low", "high"]
+    await ask(model="gemini-3.5-flash-lite")
+    assert "reasoning_effort" not in fake_provider.seen[-1]

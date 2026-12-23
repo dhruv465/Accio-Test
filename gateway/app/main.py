@@ -270,6 +270,7 @@ async def chat_completions(request: Request):
 
 def finish(state, trace: Trace, hold: Hold | None) -> None:
     """The end of the hot path. Both steps run in the background, so nothing waits here."""
+    trace.add_empty_answers(state.settings.models, state.settings.inr_per_usd)
     if hold:
         tokens = (trace.prompt_tokens or 0) + (trace.completion_tokens or 0)
         state.limits.settle(hold, trace.cost_inr or 0, tokens)

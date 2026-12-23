@@ -101,3 +101,4 @@ uv run pytest
 | 23 Dec 2026 | Claude Code added the prompt registry and evals | Automated tests with two versions on two models, a failing model, ten saves at once, and promote and rollback |
 | 23 Dec 2026 | Claude Code added the refund agent | Automated tests where the model asks for refunds the rules do not allow, repeats a refund, sends broken tool calls and never stops |
 | 23 Dec 2026 | Claude Code built the dashboard and admin screens | Tests of the numbers behind it, and screenshots of every page in light, dark and phone width |
+| 23 Dec 2026 | Claude Code tested Gemini and Groq on the live link, and found that 2 of 19 Groq answers were empty | The gateway now moves on to the next provider, with tests for plain and streamed replies |

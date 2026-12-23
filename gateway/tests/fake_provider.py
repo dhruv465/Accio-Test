@@ -42,6 +42,8 @@ async def chat(provider: str, request: Request):
         text = answers.get((provider, asked)) or f"hi from {provider}"
         text = replies.pop(0) if replies else text
         message = {"role": "assistant", "content": None if use_tool else text}
+        if mode == "empty":
+            message = {"role": "assistant", "content": "", "reasoning": "hmm"}
         if use_tool:
             message["tool_calls"] = [TOOL_CALL]
         if scripted:
@@ -59,7 +61,10 @@ async def chat(provider: str, request: Request):
         if mode == "empty-stream":
             yield "data: [DONE]\n\n"
             return
-        if use_tool:
+        if mode == "empty":
+            yield chunk({"role": "assistant", "content": ""})
+            yield chunk({"reasoning": "hmm"})
+        elif use_tool:
             head = {**TOOL_CALL, "index": 0, "function": {"name": "get_order", "arguments": ""}}
             yield chunk({"role": "assistant", "tool_calls": [head]})
             for part in ('{"order_id":', ' "ORD-1"}'):

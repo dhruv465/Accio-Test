@@ -63,6 +63,10 @@ flowchart LR
 - Breaker state lives in the gateway's memory. That avoids a network call per request, but several gateway processes would each learn about an outage separately.
 - Chaos failures use their own breaker, so one team's test cannot cut other teams off from a healthy provider.
 
+## Empty answers
+
+Real tests showed that a model that thinks first can use up its token limit and return an empty answer with status 200. The gateway treats this as a failure and tries the next provider. A stream is held until the first real text arrives, so this works for streams too. The empty answer's tokens still count towards the budget, because the provider bills them. It does not count against the circuit breaker, because the provider is up.
+
 ## Budgets and rate limits
 
 - **Rate limit:** Redis keeps the time of each request a key made in the last 60 seconds. Refused requests do not count.

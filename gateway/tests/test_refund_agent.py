@@ -58,6 +58,7 @@ async def test_refund_from_start_to_end(agent):
     # The model saw the tool's answer, linked to its call.
     tool_message = fake_provider.seen[-1]["messages"][-1]
     assert tool_message["role"] == "tool" and tool_message["tool_call_id"] == "call_1"
+    assert "Asha" not in json.dumps(fake_provider.seen)  # the name on the order stays here
 
 
 async def test_every_model_call_has_a_trace(agent):

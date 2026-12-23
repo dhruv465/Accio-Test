@@ -73,8 +73,9 @@ TOOLS = [
 
 
 async def get_order(conn: asyncpg.Connection, session: uuid.UUID, args: dict) -> dict:
+    """The result goes to the model, so the customer's name is left out."""
     row = await conn.fetchrow(
-        """SELECT o.id, o.customer, o.items, o.amount_inr, o.status, o.delivered_days_ago,
+        """SELECT o.id, o.items, o.amount_inr, o.status, o.delivered_days_ago,
                   COALESCE(r.amount_inr, 0) AS refunded_inr
            FROM orders o LEFT JOIN refunds r ON r.order_id = o.id AND r.session_id = $2
            WHERE o.id = $1""",
